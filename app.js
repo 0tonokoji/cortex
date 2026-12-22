@@ -5,6 +5,7 @@ const fmtDate = d => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', m
 
 const views = {
   music: () => '<div id="music"></div>',
+  player: () => '<div id="player"></div>',
   home: () => `
     <h1>Bonjour</h1><p class="sub">Ton second cerveau · mis à jour le ${fmtDate(D.generatedAt)}</p>
     <div class="grid">
@@ -44,6 +45,7 @@ function show(v) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === (v)));
   app.querySelectorAll('[data-go]').forEach(e => e.onclick = () => show(e.dataset.go));
   if (v === 'music') renderMusic(document.getElementById('music'));
+  if (v === 'player') renderPlayer(document.getElementById('player'));
   app.scrollTop = 0;
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.view));

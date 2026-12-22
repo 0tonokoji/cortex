@@ -69,14 +69,23 @@ async function renderMusic(root) {
   root.innerHTML = `<div class="lf-load">Chargement de la musique…</div>`;
   let data, src = 'reel', note = '';
   try { data = await fetchAll(user); } catch (e) { note = e.message; }
-  if (data && !data.listens.length) { note = 'Compte connecté, mais aucune écoute enregistrée pour le moment. Lance un morceau avec Web Scrobbler actif : voici un aperçu avec des données d\'exemple.'; data = null; }
-  if (!data) { data = { listens: demoListens(), playing: null }; src = 'demo'; }
-  const ls = data.listens, s = stats(ls), mx = Math.max(...s.days.map(d => d.n), 1), mh = Math.max(...s.hours, 1), mxA = s.artists[0] ? s.artists[0].n : 1;
+  const local = (window.getCortexLocalListens ? window.getCortexLocalListens() : []);
+  if (data && !data.listens.length && !local.length) { note = 'Compte connecté, mais aucune écoute enregistrée pour le moment. Lance un morceau avec Web Scrobbler ou le Lecteur intégré : voici un aperçu avec des données d\'exemple.'; data = null; }
+  if (!data && !local.length) { data = { listens: demoListens(), playing: null }; src = 'demo'; }
+  else if (!data) { data = { listens: [], playing: null }; src = 'reel'; }
+  // Fusion des écoutes locales du lecteur intégré avec ListenBrainz (déduplication à 2 min près)
+  const merged = [...data.listens];
+  local.forEach(l => {
+    const dup = merged.some(m => m.artist === l.artist && m.title === l.title && Math.abs(m.t - l.t) < 120e3);
+    if (!dup) merged.push(l);
+  });
+  merged.sort((a, b) => b.t - a.t);
+  const ls = merged, s = stats(ls), mx = Math.max(...s.days.map(d => d.n), 1), mh = Math.max(...s.hours, 1), mxA = s.artists[0] ? s.artists[0].n : 1;
   const np = data.playing;
   root.innerHTML = `
   <section class="lf-head">
     <div class="lf-avatar">${esc(user[0].toUpperCase())}</div>
-    <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'}</div>
+    <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz${local.length ? ` + ${local.length} locale${local.length > 1 ? 's' : ''}` : ''} ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'}</div>
       <label class="crt-check"><input type="checkbox" id="covColor" ${colorCovers ? 'checked' : ''}><span>Couleurs pochettes</span></label>
     </div>
     <div class="lf-nums">

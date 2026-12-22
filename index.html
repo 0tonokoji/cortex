@@ -25,11 +25,14 @@
       <button data-view="gamedev"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M1 3h5l1 2h8v8H1V3zm2 3v5h10V6H3z"/></svg><b>Gamedev</b></button>
       <button data-view="mp"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M6 1h4v3H6V1zm1 3h2v3h5v2h-1v4h-3V9H9v4H7V9H6v4H3V9H2V7h5V4z"/></svg><b>Middle-Perfect</b></button>
       <button data-view="music"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M6 2h8v2h-1v7h-3V9h2V5H7v7H4v-2h2V2z"/></svg><b>Musique</b></button>
+      <button data-view="player"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M4 2h2l8 6-8 6H4V2zm2 3v6l4-3-4-3z"/></svg><b>Lecteur</b></button>
     </nav>
     <main id="app"></main>
   </div>
+  <div id="mini-player" class="mini-player" hidden></div>
 </div>
 <script src="data.js"></script>
+<script src="player.js"></script>
 <script src="music.js"></script>
 <script src="app.js"></script>
 <script>if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');</script>
