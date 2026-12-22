@@ -61,7 +61,44 @@
   };
   const chatName = c => c.title || c.name || c.displayName || c.participants?.items?.[0]?.fullName || c.id || 'Discussion';
   const chatId = c => c.id || c.chatID || '';
-  const msgText = m => m.text || m.body || (m.attachments?.length ? '[Pièce jointe]' : '');
+  const msgText = m => m.text || m.body || '';
+  const linkBadge = url => {
+    const u = url.toLowerCase();
+    if (u.includes('instagram.com/reel')) return '▶ Reel Instagram ↗';
+    if (u.includes('instagram.com')) return '◈ Lien Instagram ↗';
+    if (u.includes('facebook.com') || u.includes('fb.watch') || u.includes('fb.com')) return '◈ Lien Facebook ↗';
+    if (u.includes('youtube.com') || u.includes('youtu.be')) return '▶ Vidéo YouTube ↗';
+    if (u.includes('tiktok.com')) return '▶ TikTok ↗';
+    return null;
+  };
+  function formatMsgHtml(m) {
+    const raw = msgText(m);
+    const urlRe = /https?:\/\/[^\s<>"')]+/gi;
+    const seen = new Set();
+    let html = esc(raw).replace(urlRe, match => {
+      const clean = match.replace(/[.,!?;:]+$/, '');
+      const trail = match.slice(clean.length);
+      seen.add(clean);
+      const badge = linkBadge(clean);
+      const label = badge || (clean.length > 48 ? clean.slice(0, 45) + '…' : clean);
+      return `<a class="bp-link ${badge ? 'bp-link-btn' : ''}" href="${clean}" target="_blank" rel="noopener noreferrer">${label}</a>${trail}`;
+    });
+    // Liens / médias attachés (ex. Reel ou post partagé via Beeper)
+    const atts = Array.isArray(m.attachments) ? m.attachments : [];
+    const extra = [];
+    for (const a of atts) {
+      const u = a?.url || a?.srcURL || a?.href || a?.link || '';
+      if (u && /^https?:\/\//i.test(u) && !seen.has(u)) {
+        seen.add(u);
+        const badge = linkBadge(u) || `↗ ${a.fileName || a.type || 'Ouvrir le lien'}`;
+        extra.push(`<a class="bp-link bp-link-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(badge)}</a>`);
+      } else if (!u && !raw) {
+        extra.push(`<span class="lbl" style="font-size:16px">[${esc(a?.type || 'Pièce jointe')}]</span>`);
+      }
+    }
+    if (extra.length) html += (html ? '<br>' : '') + extra.join(' ');
+    return html || '<span class="lbl">[Message vide]</span>';
+  }
   const msgSender = m => m.isSender ? 'Moi' : (m.senderName || m.sender?.fullName || m.senderID || 'Contact');
   const msgTime = m => {
     const raw = m.timestamp || m.createdAt || m.date;
@@ -162,7 +199,7 @@
             ${messages.length ? messages.map(m => `
               <div class="bp-msg ${m.isSender ? 'me' : ''}">
                 <div class="bp-meta"><b>${esc(msgSender(m))}</b><span>${esc(msgTime(m))}</span></div>
-                <div class="bp-txt">${esc(msgText(m))}</div>
+                <div class="bp-txt">${formatMsgHtml(m)}</div>
               </div>`).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>'}
           </div>
           <form class="bp-send" id="bp-form">
