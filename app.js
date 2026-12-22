@@ -7,6 +7,7 @@ const views = {
   music: () => '<div id="music"></div>',
   player: () => '<div id="player"></div>',
   compta: () => '<div id="compta"></div>',
+  planning: () => '<div id="planning"></div>',
   home: () => `
     <h1>Bonjour</h1><p class="sub">Ton second cerveau · mis à jour le ${fmtDate(D.generatedAt)}</p>
     <div class="grid">
@@ -16,7 +17,7 @@ const views = {
     </div>
     <h2>Conseils de Cørtex</h2>${MP.conseils.map(c => `<div class="advice">${c}</div>`).join('')}
     <h2 style="margin-top:20px">Prochains modules</h2>
-    <div class="grid soon">${['Entraînement', 'Planning', 'Gadgets'].map(n => `<div class="card">${n}<div class="lbl">Bientôt</div></div>`).join('')}</div>`,
+    <div class="grid soon">${['Entraînement', 'Gadgets'].map(n => `<div class="card">${n}<div class="lbl">Bientôt</div></div>`).join('')}</div>`,
 
   gamedev: () => `
     <h1>Gamedev</h1><p class="sub">Tous tes jeux au même endroit</p>
@@ -48,6 +49,7 @@ function show(v) {
   if (v === 'music') renderMusic(document.getElementById('music'));
   if (v === 'player') renderPlayer(document.getElementById('player'));
   if (v === 'compta') renderCompta(document.getElementById('compta'));
+  if (v === 'planning') renderPlanning(document.getElementById('planning'));
   app.scrollTop = 0;
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
