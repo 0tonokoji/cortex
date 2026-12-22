@@ -36,6 +36,7 @@
   const dbAll = () => dbOp('readonly', st => st.getAll());
   const dbPut = t => dbOp('readwrite', st => st.put(t));
   const dbDel = id => dbOp('readwrite', st => st.delete(id));
+  const dbClear = () => dbOp('readwrite', st => st.clear());
 
   // --- Helpers pochettes (extraction ID3v2 APIC + lookup iTunes) ---
   function bytesToDataUrl(bytes, mime) {
@@ -133,7 +134,7 @@
   let audioCtx = null, analyser = null, sourceNode = null, freqData = null, rafId = 0;
   let vizMode = localStorage.getItem(LS_VIZ) || 'waterfall';
   let playedSec = 0, lastTime = 0, scrobbledCurrent = false, scrobbleMsg = '';
-  let canvasEl = null, miniCanvasEl = null, waterfallBuffer = null, syncStatus = '';
+  let canvasEl = null, miniCanvasEl = null, waterfallBuffer = null, syncStatus = '', sbUsage = null;
 
   const fmtTime = s => {
     if (!isFinite(s) || s < 0) return '0:00';
@@ -235,6 +236,56 @@
     }
     return { uploaded, pulled, total: rows.length };
   }
+
+  async function sbListFiles(cfg) {
+    const r = await fetch(`${cfg.url}/storage/v1/object/list/${cfg.bucket}`, {
+      method: 'POST',
+      headers: sbHeaders(cfg, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ prefix: '', limit: 1000, offset: 0 })
+    });
+    if (!r.ok) return null;
+    const items = await r.json();
+    return Array.isArray(items) ? items : [];
+  }
+
+  async function sbGetUsage() {
+    const cfg = sbCfg();
+    if (!cfg) return null;
+    try {
+      const files = await sbListFiles(cfg);
+      if (!files) return null;
+      const bytes = files.reduce((a, f) => a + (Number(f?.metadata?.size) || 0), 0);
+      return { bytes, count: files.length, limit: 1024 * 1024 * 1024 };
+    } catch { return null; }
+  }
+
+  async function sbClearAll() {
+    const cfg = sbCfg();
+    if (!cfg) return;
+    // Supprimer les fichiers du bucket
+    const files = await sbListFiles(cfg);
+    if (files && files.length) {
+      const prefixes = files.map(f => f.name).filter(Boolean);
+      if (prefixes.length) {
+        await fetch(`${cfg.url}/storage/v1/object/${cfg.bucket}`, {
+          method: 'DELETE',
+          headers: sbHeaders(cfg, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ prefixes })
+        });
+      }
+    }
+    // Vider la table cortex_tracks
+    await fetch(`${cfg.url}/rest/v1/cortex_tracks?id=not.is.null`, {
+      method: 'DELETE',
+      headers: sbHeaders(cfg)
+    });
+  }
+
+  const fmtBytes = b => {
+    if (!b || b <= 0) return '0 Mo';
+    const mb = b / (1024 * 1024);
+    return mb >= 1024 ? `${(mb / 1024).toFixed(2)} Go` : mb >= 1 ? `${mb.toFixed(1)} Mo` : `${Math.round(b / 1024)} Ko`;
+  };
 
   // --- Scrobbling local + ListenBrainz optionnel ---
   function getLocalListens() {
@@ -550,6 +601,7 @@
             </div>
           </div>
           <div id="sb-msg" class="lbl" style="font-size:16px;margin-top:6px">${esc(syncStatus || (sbUrl && sbKey ? '[SUPABASE PRÊT]' : '[NON CONFIGURÉ]'))}</div>
+          <div id="sb-usage" class="sb-usage"></div>
           <details class="crt-details">
             <summary>SQL à coller une fois dans Supabase</summary>
             <pre>create table cortex_tracks (
@@ -568,6 +620,10 @@ alter table cortex_tracks disable row level security;
 
       <section class="card">
         <h2>Bibliothèque (${tracks.length})</h2>
+        <div class="pl-lib-bar">
+          <span class="lbl" style="font-size:16px">${tracks.length} piste${tracks.length > 1 ? 's' : ''}</span>
+          ${tracks.length ? '<button class="crt-btn crt-danger" id="pl-clear-all">Tout vider</button>' : ''}
+        </div>
         <div id="pl-list">
           ${tracks.length ? tracks.map((t, i) => `
             <div class="row pl-item ${i === currentIdx ? 'active' : ''}" data-i="${i}">
@@ -583,6 +639,20 @@ alter table cortex_tracks disable row level security;
 
     canvasEl = root.querySelector('#pl-viz');
     startVizLoop();
+
+    // Rafraîchit l'indicateur d'usage Supabase (sur 1 Go)
+    const renderUsage = () => {
+      const box = root.querySelector('#sb-usage');
+      if (!box) return;
+      if (!sbCfg()) { box.innerHTML = ''; return; }
+      if (!sbUsage) { box.innerHTML = '<div class="lbl" style="font-size:15px">Stockage cloud : lecture...</div>'; return; }
+      const pct = Math.min(100, (sbUsage.bytes / sbUsage.limit) * 100);
+      box.innerHTML = `
+        <div class="sb-usage-head"><span>Stockage cloud (${sbUsage.count} fichier${sbUsage.count > 1 ? 's' : ''})</span><span>${fmtBytes(sbUsage.bytes)} / 1 Go (${pct.toFixed(pct < 1 ? 2 : 1)} %)</span></div>
+        <div class="sb-usage-bar"><i style="width:${Math.max(pct, sbUsage.bytes > 0 ? 1 : 0)}%"></i></div>`;
+    };
+    renderUsage();
+    if (sbCfg()) sbGetUsage().then(u => { sbUsage = u; renderUsage(); });
 
     root.querySelector('#pl-cov-color').onchange = e => {
       const on = e.target.checked;
@@ -644,6 +714,7 @@ alter table cortex_tracks disable row level security;
       root.querySelector('#sb-msg').textContent = '[SYNCHRONISATION EN COURS...]';
       try {
         const res = await sbSyncAll();
+        sbUsage = await sbGetUsage();
         syncStatus = `[OK : +${res.uploaded} envoyée(s), +${res.pulled} reçue(s), ${res.total} sur le cloud]`;
         renderPlayer(root);
       } catch (err) {
@@ -656,6 +727,25 @@ alter table cortex_tracks disable row level security;
       localStorage.setItem(LS_TOKEN, v);
       syncStatus = v ? '[TOKEN LISTENBRAINZ ACTIF]' : '[LISTENBRAINZ LOCAL]';
       root.querySelector('#sb-msg').textContent = syncStatus;
+    };
+    const clearBtn = root.querySelector('#pl-clear-all');
+    if (clearBtn) clearBtn.onclick = async () => {
+      const hasCloud = !!sbCfg();
+      const msg = hasCloud
+        ? 'Vider toute la bibliothèque (local + Supabase cloud) ?'
+        : 'Vider toute la bibliothèque locale ?';
+      if (!confirm(msg)) return;
+      audio.pause(); audio.src = '';
+      if (currentUrl) { URL.revokeObjectURL(currentUrl); currentUrl = null; }
+      currentIdx = -1; renderMini();
+      await dbClear();
+      if (hasCloud) {
+        try { await sbClearAll(); sbUsage = await sbGetUsage(); syncStatus = '[BIBLIOTHÈQUE LOCALE ET CLOUD VIDÉES]'; }
+        catch (err) { syncStatus = `[LOCAL VIDÉ, ERREUR CLOUD : ${err.message}]`; }
+      } else {
+        syncStatus = '[BIBLIOTHÈQUE LOCALE VIDÉE]';
+      }
+      renderPlayer(root);
     };
     root.querySelectorAll('[data-play]').forEach(el => el.onclick = () => playIndex(Number(el.dataset.play)));
     root.querySelectorAll('[data-del]').forEach(el => el.onclick = async e => {
