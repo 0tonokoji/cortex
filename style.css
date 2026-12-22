@@ -172,3 +172,13 @@ h2::before{content:"// "}
 .lock-msg{margin-top:12px;font-size:18px;letter-spacing:1px}
 .lock-box.shake{animation:lk-shake .28s linear}
 @keyframes lk-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+
+/* ===== Avatar personnalisé & Compta ===== */
+.lf-avatar{position:relative;cursor:pointer;overflow:hidden;flex:none}
+.lf-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.av-edit{position:absolute;right:0;bottom:0;background:rgba(2,13,7,.85);color:var(--g);font-size:15px;padding:0 5px;border-top:1px solid var(--g2);border-left:1px solid var(--g2);line-height:1.1}
+.lf-avatar:hover{border-color:var(--txt);box-shadow:var(--glow)}
+.cp-month{display:flex;align-items:center;gap:8px}
+.cp-sub-row{align-items:center}
+.cp-sub-act{display:flex;align-items:center;gap:6px;flex:none}
+.cp-price{color:var(--g);font-weight:400;font-size:22px}

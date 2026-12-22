@@ -68,10 +68,11 @@ async function renderMusic(root) {
   document.body.classList.toggle('color-covers', colorCovers);
   root.innerHTML = `<div class="lf-load">Chargement de la musique…</div>`;
   let data, src = 'reel', note = '';
-  const [lbRes, cloud, libCovers] = await Promise.all([
+  const [lbRes, cloud, libCovers, avatarUrl] = await Promise.all([
     fetchAll(user).catch(e => { note = e.message; return null; }),
     window.fetchCortexCloudListens ? window.fetchCortexCloudListens() : Promise.resolve([]),
-    window.getCortexLibraryCovers ? window.getCortexLibraryCovers() : Promise.resolve({})
+    window.getCortexLibraryCovers ? window.getCortexLibraryCovers() : Promise.resolve({}),
+    window.cortexAvatar ? window.cortexAvatar.load() : Promise.resolve('')
   ]);
   data = lbRes;
   const local = (window.getCortexLocalListens ? window.getCortexLocalListens() : []);
@@ -99,7 +100,7 @@ async function renderMusic(root) {
   const np = (window.getCortexNowPlaying ? window.getCortexNowPlaying() : null) || data.playing;
   root.innerHTML = `
   <section class="lf-head">
-    <div class="lf-avatar">${esc(user[0].toUpperCase())}</div>
+    <label class="lf-avatar" title="Changer la photo de profil">${avatarUrl ? `<img src="${esc(avatarUrl)}" alt="${esc(user)}">` : esc(user[0].toUpperCase())}<span class="av-edit">✎</span><input type="file" id="lf-av-in" accept="image/*" hidden></label>
     <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz${playerCount ? ` + ${playerCount} lecteur` : ''} ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'}</div>
       <label class="crt-check"><input type="checkbox" id="covColor" ${colorCovers ? 'checked' : ''}><span>Couleurs pochettes</span></label>
     </div>
@@ -131,6 +132,12 @@ async function renderMusic(root) {
     const on = e.target.checked;
     localStorage.setItem('cortex.colorCovers', on ? '1' : '0');
     document.body.classList.toggle('color-covers', on);
+  };
+  const avIn = root.querySelector('#lf-av-in');
+  if (avIn && window.cortexAvatar) avIn.onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    await window.cortexAvatar.saveFile(f);
+    renderMusic(root);
   };
 }
 window.renderMusic = renderMusic;
