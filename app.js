@@ -12,8 +12,9 @@ const views = {
     <h1>Bonjour</h1><p class="sub">Ton second cerveau · mis à jour le ${fmtDate(D.generatedAt)}</p>
     <div class="grid">
       <div class="card link" data-go="gamedev"><div class="lbl">Gamedev</div><div class="big">${weekTotal}<small> h cette semaine</small></div><div class="lbl">${D.gamedev.projects.length} projets suivis</div></div>
-      <div class="card"><div class="lbl">Tâches ouvertes</div><div class="big">${MP.taches.items.length}</div>${badge(MP.taches.source)}</div>
-      <div class="card"><div class="lbl">Layouts Middle - Perfect</div><div class="big">${MP.construct.stats.layouts}</div>${badge('reel')}</div>
+      <div class="card link" data-go="planning"><div class="lbl">Planning</div><div class="big">CAL</div><div class="lbl">Ouvrir le calendrier</div></div>
+      <div class="card link" data-go="compta"><div class="lbl">Compta</div><div class="big">+100€</div><div class="lbl">Objectif janvier 2027</div></div>
+      <div class="card link" data-go="player"><div class="lbl">Lecteur</div><div class="big">AUDIO</div><div class="lbl">317 pistes cloud</div></div>
     </div>
     <h2>Conseils de Cørtex</h2>${MP.conseils.map(c => `<div class="advice">${c}</div>`).join('')}
     <h2 style="margin-top:20px">Prochains modules</h2>
