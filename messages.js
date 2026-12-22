@@ -254,6 +254,7 @@
           <p class="sub" style="margin-bottom:6px">WhatsApp · Instagram · SMS en direct dans Cørtex ${token && !statusMsg ? '<span class="badge reel">connecté</span>' : '<span class="badge demo">config</span>'}</p>
         </div>
         <div class="chat-actions">
+          ${active ? '<button class="crt-btn" id="bp-mark-read" title="Marquer cette conversation comme lue">✓ Lu</button>' : ''}
           ${token ? '<button class="crt-btn" id="bp-refresh">↻ Rafraîchir</button>' : ''}
           <a class="crt-btn" href="beeper://">↗ App Beeper</a>
         </div>
@@ -310,6 +311,25 @@
     };
     const ref = root.querySelector('#bp-refresh');
     if (ref) ref.onclick = () => loadChats(root);
+    const mr = root.querySelector('#bp-mark-read');
+    if (mr) mr.onclick = async () => {
+      if (!activeChatId) return;
+      const lastMsg = messages[messages.length - 1];
+      const body = lastMsg && msgId(lastMsg) ? { messageID: msgId(lastMsg) } : {};
+      try {
+        await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/read`, {
+          method: 'POST',
+          body: JSON.stringify(body)
+        });
+        const c = chats.find(x => chatId(x) === activeChatId);
+        if (c) c.unreadCount = 0;
+        statusMsg = '[CONVERSATION MARQUÉE COMME LUE]';
+        drawChat(root);
+      } catch (err) {
+        statusMsg = `[MARQUAGE LU ÉCHOUÉ : ${err.message}]`;
+        drawChat(root);
+      }
+    };
     root.querySelector('#bp-search').oninput = e => { searchQ = e.target.value; drawChat(root); root.querySelector('#bp-search').focus(); };
     root.querySelectorAll('[data-cid]').forEach(b => b.onclick = () => {
       activeChatId = b.dataset.cid;
