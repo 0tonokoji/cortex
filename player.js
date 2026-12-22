@@ -372,6 +372,25 @@
     } catch { return false; }
   }
 
+  const safeCover = c => (!c ? '' : (c.startsWith('http') || (c.startsWith('data:image/') && c.length < 260000)) ? c : '');
+
+  window.getCortexNowPlaying = () => {
+    const tr = tracks[currentIdx];
+    if (!tr || audio.paused || audio.ended) return null;
+    return { title: tr.title, artist: tr.artist, album: tr.album || '', cover: tr.cover || '' };
+  };
+  window.getCortexLibraryCovers = async () => {
+    if (!tracks.length) { try { await loadTracks(); } catch {} }
+    const map = {};
+    for (const t of tracks) {
+      if (t.cover) {
+        map[`${(t.artist || '').toLowerCase()}||${(t.title || '').toLowerCase()}`] = t.cover;
+        if (t.title) map[`||${t.title.toLowerCase()}`] = map[`||${t.title.toLowerCase()}`] || t.cover;
+      }
+    }
+    return map;
+  };
+
   // --- Sync des écoutes dans Supabase (PC ↔ Mobile sans token ListenBrainz) ---
   async function sbSaveListen(entry) {
     const cfg = sbCfg();
@@ -387,7 +406,7 @@
           artist: entry.artist || 'Local',
           title: entry.title || 'Sans titre',
           album: entry.album || 'Cørtex Player',
-          cover: (entry.cover && entry.cover.startsWith('http')) ? entry.cover : '',
+          cover: safeCover(entry.cover),
           dur: Math.round(entry.dur || 0),
           source: entry.source || 'player'
         })
@@ -430,7 +449,7 @@
       artist: track.artist || 'Local',
       title: track.title || 'Sans titre',
       album: track.album || 'Cørtex Player',
-      cover: (track.cover && track.cover.startsWith('http')) ? track.cover : '',
+      cover: safeCover(track.cover),
       dur: isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration) : (track.duration || 0),
       source: 'player'
     };

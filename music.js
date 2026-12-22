@@ -68,9 +68,10 @@ async function renderMusic(root) {
   document.body.classList.toggle('color-covers', colorCovers);
   root.innerHTML = `<div class="lf-load">Chargement de la musique…</div>`;
   let data, src = 'reel', note = '';
-  const [lbRes, cloud] = await Promise.all([
+  const [lbRes, cloud, libCovers] = await Promise.all([
     fetchAll(user).catch(e => { note = e.message; return null; }),
-    window.fetchCortexCloudListens ? window.fetchCortexCloudListens() : Promise.resolve([])
+    window.fetchCortexCloudListens ? window.fetchCortexCloudListens() : Promise.resolve([]),
+    window.getCortexLibraryCovers ? window.getCortexLibraryCovers() : Promise.resolve({})
   ]);
   data = lbRes;
   const local = (window.getCortexLocalListens ? window.getCortexLocalListens() : []);
@@ -84,10 +85,18 @@ async function renderMusic(root) {
     const dup = merged.some(m => m.artist === l.artist && m.title === l.title && Math.abs(m.t - l.t) < 120e3);
     if (!dup) merged.push(l);
   });
+  // Complète les pochettes manquantes à partir de la bibliothèque locale/cloud
+  merged.forEach(m => {
+    if (!m.cover) {
+      const k1 = `${(m.artist || '').toLowerCase()}||${(m.title || '').toLowerCase()}`;
+      const k2 = `||${(m.title || '').toLowerCase()}`;
+      m.cover = libCovers[k1] || libCovers[k2] || '';
+    }
+  });
   merged.sort((a, b) => b.t - a.t);
   const playerCount = merged.filter(m => m.source === 'player').length;
   const ls = merged, s = stats(ls), mx = Math.max(...s.days.map(d => d.n), 1), mh = Math.max(...s.hours, 1), mxA = s.artists[0] ? s.artists[0].n : 1;
-  const np = data.playing;
+  const np = (window.getCortexNowPlaying ? window.getCortexNowPlaying() : null) || data.playing;
   root.innerHTML = `
   <section class="lf-head">
     <div class="lf-avatar">${esc(user[0].toUpperCase())}</div>
