@@ -6,7 +6,7 @@
   const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken';
   const DEFAULT_URL = 'http://localhost:23373';
 
-  let chats = [], activeChatId = '', messages = [], searchQ = '', statusMsg = '', pollTimer = null;
+  let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null;
 
   const cfg = () => ({
     url: (localStorage.getItem(LS_URL) || DEFAULT_URL).trim().replace(/\/+$/, ''),
@@ -133,19 +133,75 @@
     }
   }
 
+  const feedSig = list => list.map(m => `${msgId(m)}:${msgReactions(m).length}`).join('|');
+
+  function feedHtml(active) {
+    return messages.length ? messages.map(m => {
+      const mid = msgId(m), reacts = msgReactions(m);
+      const isIg = active && netInfo(active).code === 'IG';
+      const hearted = reacts.some(r => /❤|♥|love/i.test(r.reactionKey || r.emoji || ''));
+      const reactTags = reacts.map(r => `<span class="bp-react">${esc(r.reactionKey || r.emoji || '♥')}</span>`).join('');
+      return `
+      <div class="bp-msg ${m.isSender ? 'me' : ''}">
+        <div class="bp-meta"><b>${esc(msgSender(m))}</b><span>${esc(msgTime(m))}</span></div>
+        <div class="bp-txt">${formatMsgHtml(m)}</div>
+        ${(isIg || reactTags) ? `<div class="bp-msg-foot">${reactTags}${isIg && mid ? `<button class="bp-like ${hearted ? 'on' : ''}" data-like="${esc(mid)}" data-hearted="${hearted ? '1' : '0'}" title="J'aime (❤️)">♥</button>` : ''}</div>` : ''}
+      </div>`;
+    }).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>';
+  }
+
+  function bindLikeButtons(root) {
+    root.querySelectorAll('[data-like]').forEach(b => b.onclick = async () => {
+      const mid = b.dataset.like, already = b.dataset.hearted === '1';
+      if (!mid || !activeChatId) return;
+      b.classList.toggle('on', !already);
+      b.dataset.hearted = already ? '0' : '1';
+      try {
+        if (already) {
+          await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages/${encodeURIComponent(mid)}/reactions/${encodeURIComponent('❤️')}`, { method: 'DELETE' });
+        } else {
+          await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages/${encodeURIComponent(mid)}/reactions`, {
+            method: 'POST',
+            body: JSON.stringify({ reactionKey: '❤️' })
+          });
+        }
+        setTimeout(() => loadMessages(root, true), 400);
+      } catch (err) {
+        b.classList.toggle('on', already);
+        statusMsg = `[RÉACTION ÉCHOUÉE : ${err.message}]`;
+        drawChat(root);
+      }
+    });
+  }
+
   async function loadMessages(root, silent = true) {
     if (!activeChatId) return;
     try {
       const res = await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages`);
-      messages = normMsgs(res).slice().reverse();
+      const next = normMsgs(res).slice().reverse();
+      const sig = feedSig(next);
+      if (silent && sig === lastFeedSig) return; // Rien de nouveau : on ne touche pas au DOM !
+      messages = next;
+      lastFeedSig = sig;
       if (!silent) statusMsg = '';
     } catch (e) {
       if (!silent) statusMsg = `[${e.message}]`;
+      else return;
     }
     if (root && root.isConnected) {
-      drawChat(root);
       const feed = root.querySelector('#bp-feed');
-      if (feed) feed.scrollTop = feed.scrollHeight;
+      if (silent && feed) {
+        // Mise à jour uniquement du fil de messages (préserve la saisie et le focus dans #bp-input)
+        const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+        const active = chats.find(c => chatId(c) === activeChatId);
+        feed.innerHTML = feedHtml(active);
+        bindLikeButtons(root);
+        if (atBottom) feed.scrollTop = feed.scrollHeight;
+      } else {
+        drawChat(root);
+        const f = root.querySelector('#bp-feed');
+        if (f) f.scrollTop = f.scrollHeight;
+      }
     }
   }
 
@@ -207,20 +263,7 @@
 
         <section class="card bp-thread-card">
           <h2 class="bp-th-head">${active ? (() => { const net = netInfo(active); return `${net.svg} <span style="color:${net.color}">[${net.name}]</span> ${esc(chatName(active))}`; })() : 'Conversation'}</h2>
-          <div class="bp-feed" id="bp-feed">
-            ${messages.length ? messages.map(m => {
-              const mid = msgId(m), reacts = msgReactions(m);
-              const isIg = active && netInfo(active).code === 'IG';
-              const hearted = reacts.some(r => /❤|♥|love/i.test(r.reactionKey || r.emoji || ''));
-              const reactTags = reacts.map(r => `<span class="bp-react">${esc(r.reactionKey || r.emoji || '♥')}</span>`).join('');
-              return `
-              <div class="bp-msg ${m.isSender ? 'me' : ''}">
-                <div class="bp-meta"><b>${esc(msgSender(m))}</b><span>${esc(msgTime(m))}</span></div>
-                <div class="bp-txt">${formatMsgHtml(m)}</div>
-                ${(isIg || reactTags) ? `<div class="bp-msg-foot">${reactTags}${isIg && mid ? `<button class="bp-like ${hearted ? 'on' : ''}" data-like="${esc(mid)}" data-hearted="${hearted ? '1' : '0'}" title="J'aime (❤️)">♥</button>` : ''}</div>` : ''}
-              </div>`;
-            }).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>'}
-          </div>
+          <div class="bp-feed" id="bp-feed">${feedHtml(active)}</div>
           <form class="bp-send" id="bp-form">
             <input id="bp-input" class="crt-in" placeholder="Écrire un message..." autocomplete="off" ${active ? '' : 'disabled'}>
             <button type="submit" class="crt-btn" ${active ? '' : 'disabled'}>Envoyer ▶</button>
@@ -240,31 +283,11 @@
     root.querySelector('#bp-search').oninput = e => { searchQ = e.target.value; drawChat(root); root.querySelector('#bp-search').focus(); };
     root.querySelectorAll('[data-cid]').forEach(b => b.onclick = () => {
       activeChatId = b.dataset.cid;
-      messages = [];
+      messages = []; lastFeedSig = '';
       drawChat(root);
       loadMessages(root, false);
     });
-    root.querySelectorAll('[data-like]').forEach(b => b.onclick = async () => {
-      const mid = b.dataset.like, already = b.dataset.hearted === '1';
-      if (!mid || !activeChatId) return;
-      b.classList.toggle('on', !already);
-      b.dataset.hearted = already ? '0' : '1';
-      try {
-        if (already) {
-          await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages/${encodeURIComponent(mid)}/reactions/${encodeURIComponent('❤️')}`, { method: 'DELETE' });
-        } else {
-          await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages/${encodeURIComponent(mid)}/reactions`, {
-            method: 'POST',
-            body: JSON.stringify({ reactionKey: '❤️' })
-          });
-        }
-        setTimeout(() => loadMessages(root, true), 400);
-      } catch (err) {
-        b.classList.toggle('on', already);
-        statusMsg = `[RÉACTION ÉCHOUÉE : ${err.message}]`;
-        drawChat(root);
-      }
-    });
+    bindLikeButtons(root);
     root.querySelector('#bp-form').onsubmit = async e => {
       e.preventDefault();
       const inp = root.querySelector('#bp-input');
@@ -276,7 +299,10 @@
           method: 'POST',
           body: JSON.stringify({ text })
         });
-        await loadMessages(root, false);
+        await loadMessages(root, true);
+        const f = root.querySelector('#bp-feed');
+        if (f) f.scrollTop = f.scrollHeight;
+        inp.focus();
       } catch (err) {
         statusMsg = `[ENVOI ÉCHOUÉ : ${err.message}]`;
         drawChat(root);
