@@ -86,6 +86,7 @@
   const todayISO = fmtISO(todayObj.getFullYear(), todayObj.getMonth(), todayObj.getDate());
   let viewY = todayObj.getFullYear(), viewM = todayObj.getMonth(), selectedDate = todayISO, statusMsg = '';
   let pickedColor = '#3df08a';
+  let editingId = '';
 
   const TAGS = ['gamedev', 'musique', 'sport', 'perso', 'compta'];
   const COLORS = [
@@ -172,12 +173,13 @@
                     <input type="checkbox" data-tog="${esc(e.id)}" ${e.done ? 'checked' : ''}>
                     <span class="cal-ev-txt">${e.time ? `<b style="color:${col}">${esc(e.time)}</b> ` : ''}${esc(e.title)} <span class="tag" style="color:${col}">${esc(e.tag || 'perso')}</span>${e.note ? `<br><small class="lbl" style="font-size:15px">${esc(e.note)}</small>` : ''}</span>
                   </label>
+                  <button class="crt-btn pl-del" data-edit="${esc(e.id)}" title="Modifier">✎</button>
                   <button class="crt-btn crt-danger pl-del" data-del="${esc(e.id)}">×</button>
                 </div>`;
             }).join('') : '<div class="lbl">Aucun évènement prévu ce jour.</div>'}
           </div>
           <div class="pl-url-form" style="margin-top:10px">
-            <div class="lbl" style="font-size:16px">Ajouter un évènement le ${esc(selectedDate)}</div>
+            <div class="lbl" style="font-size:16px" id="ev-form-lbl">${editingId ? 'Modifier l\'évènement' : `Ajouter un évènement le ${esc(selectedDate)}`}</div>
             <input id="ev-title" placeholder="Titre (ex: Session Middle-Perfect...)" class="crt-in">
             <div style="display:flex;gap:8px">
               <input id="ev-time" type="time" class="crt-in" style="width:130px">
@@ -188,7 +190,10 @@
               ${COLORS.map(c => `<button type="button" class="cal-swatch ${pickedColor === c.hex ? 'on' : ''}" data-col="${c.hex}" title="${c.label}" style="background:${c.hex}"></button>`).join('')}
             </div>
             <input id="ev-note" placeholder="Note (optionnel)" class="crt-in">
-            <button class="crt-btn" id="ev-add">+ Ajouter au calendrier</button>
+            <div style="display:flex;gap:8px">
+              <button class="crt-btn" id="ev-add" style="flex:1">${editingId ? 'Mettre à jour' : '+ Ajouter au calendrier'}</button>
+              <button class="crt-btn" id="ev-cancel" ${editingId ? '' : 'hidden'}>Annuler</button>
+            </div>
           </div>
         </section>
 
@@ -219,18 +224,53 @@
       pickedColor = b.dataset.col;
       root.querySelectorAll('[data-col]').forEach(x => x.classList.toggle('on', x.dataset.col === pickedColor));
     });
+    const fillEditForm = ev => {
+      root.querySelector('#ev-form-lbl').textContent = `Modifier : ${ev.title}`;
+      root.querySelector('#ev-title').value = ev.title || '';
+      root.querySelector('#ev-time').value = ev.time || '';
+      root.querySelector('#ev-tag').value = ev.tag || 'perso';
+      root.querySelector('#ev-note').value = ev.note || '';
+      pickedColor = ev.color || '#3df08a';
+      root.querySelectorAll('[data-col]').forEach(x => x.classList.toggle('on', x.dataset.col === pickedColor));
+      root.querySelector('#ev-add').textContent = 'Mettre à jour';
+      root.querySelector('#ev-cancel').hidden = false;
+      root.querySelector('#ev-title').focus();
+    };
+    if (editingId) {
+      const cur = cachedEvents.find(x => x.id === editingId);
+      if (cur) fillEditForm(cur);
+      else editingId = '';
+    }
+    root.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+      const ev = cachedEvents.find(x => x.id === b.dataset.edit);
+      if (!ev) return;
+      editingId = ev.id;
+      fillEditForm(ev);
+    });
+    root.querySelector('#ev-cancel').onclick = () => {
+      editingId = '';
+      drawPlanning(root);
+    };
     root.querySelector('#ev-add').onclick = async () => {
       const title = root.querySelector('#ev-title').value.trim();
       if (!title) return;
       const time = root.querySelector('#ev-time').value;
       const tag = root.querySelector('#ev-tag').value;
       const note = root.querySelector('#ev-note').value.trim();
-      const next = [...cachedEvents, { id: `ev-${Date.now()}`, date: selectedDate, time, title, tag, note, color: pickedColor, done: false }];
+      let next, labelOk;
+      if (editingId) {
+        next = cachedEvents.map(x => x.id === editingId ? { ...x, title, time, tag, note, color: pickedColor } : x);
+        labelOk = '[ÉVÈNEMENT MODIFIÉ & SYNCHRONISÉ]';
+        editingId = '';
+      } else {
+        next = [...cachedEvents, { id: `ev-${Date.now()}`, date: selectedDate, time, title, tag, note, color: pickedColor, done: false }];
+        labelOk = '[ÉVÈNEMENT AJOUTÉ & SYNCHRONISÉ]';
+      }
       cachedEvents = next;
       statusMsg = '[ENREGISTREMENT...]';
       drawPlanning(root);
       const ok = await saveEvents(next);
-      statusMsg = ok ? '[ÉVÈNEMENT AJOUTÉ & SYNCHRONISÉ]' : '[ÉVÈNEMENT AJOUTÉ EN LOCAL]';
+      statusMsg = ok ? labelOk : '[ENREGISTRÉ EN LOCAL]';
       if (root.isConnected) drawPlanning(root);
     };
     root.querySelectorAll('[data-tog]').forEach(cb => cb.onchange = async () => {
