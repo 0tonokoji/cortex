@@ -85,11 +85,11 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
 
   // --- État en mémoire ---
   const readJSON = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? def; } catch { return def; } };
-  let sprites = readJSON(LS_SPRITES, []); // [{ id, name, dataUrl }]
+  let sprites = readJSON(LS_SPRITES, []); // [{ id, name, usage, dataUrl }]
   let history = readJSON(LS_HIST, []);    // [{ role: 'user'|'model', text, sprite, ts }]
   let activeSprite = sprites[0]?.name || '';
   let subTab = 'chat'; // 'chat' | 'sprites'
-  let busy = false, statusMsg = '', cloudLoaded = false;
+  let busy = false, statusMsg = '', cloudLoaded = false, importProg = '';
 
   async function saveSprites() {
     localStorage.setItem(LS_SPRITES, JSON.stringify(sprites));
@@ -145,15 +145,57 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     });
   }
 
+  // --- Analyse visuelle d'un sprite via Gemini Vision ---
+  async function analyzeSpriteWithGemini(dataUrl, existingNames) {
+    const key = (localStorage.getItem(LS_KEY) || '').trim();
+    const model = (localStorage.getItem(LS_MODEL) || 'gemini-2.5-flash').trim();
+    if (!key) return null;
+    const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!m) return null;
+    const prompt = `Tu vois un sprite de personnage (Kanade Otonokoji). Analyse son expression faciale, son regard et sa posture.
+Réponds UNIQUEMENT en JSON valide (sans markdown) sous la forme :
+{"name":"mot_cle_court","usage":"quand utiliser ce sprite en 1 courte phrase en français"}
+Règles :
+- "name" : 1 à 2 mots en français, minuscules, sans espaces (utilise _), ex: sourire_doux, regard_froid, inquietante, surprise, jalouse, calcul, neutre, sourire_malicieux, dedain, colere_froide.
+- Évite de réutiliser un nom déjà pris : ${existingNames.join(', ') || 'aucun'}.`;
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: m[1], data: m[2] } }
+            ]
+          }]
+        })
+      });
+      if (!r.ok) return null;
+      const j = await r.json();
+      const txt = (j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '').trim();
+      const jsonMatch = txt.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return null;
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (parsed && parsed.name) {
+        return {
+          name: String(parsed.name).trim().toLowerCase().replace(/\s+/g, '_').slice(0, 32),
+          usage: String(parsed.usage || '').trim().slice(0, 140)
+        };
+      }
+    } catch {}
+    return null;
+  }
+
   // --- Appel API Gemini ---
   async function askGemini(userText) {
     const key = (localStorage.getItem(LS_KEY) || '').trim();
     const model = (localStorage.getItem(LS_MODEL) || 'gemini-2.5-flash').trim();
     if (!key) throw new Error('Renseigne d\'abord ta clé API Gemini.');
 
-    const spriteNames = sprites.map(s => s.name);
-    const spriteRule = spriteNames.length
-      ? `\n\nSprites disponibles pour t'exprimer : ${spriteNames.map(n => `"${n}"`).join(', ')}.\nCommence OBLIGATOIREMENT chaque réponse par la balise exacte [SPRITE:nom_exact] sur la première ligne (en choisissant le sprite le plus adapté au ton et au contexte de ta réponse), puis écris ta réponse normalement.`
+    const spriteRule = sprites.length
+      ? `\n\nSprites disponibles pour t'exprimer :\n${sprites.map(s => `- "${s.name}"${s.usage ? ` : ${s.usage}` : ''}`).join('\n')}\nCommence OBLIGATOIREMENT chaque réponse par la balise exacte [SPRITE:nom_exact] sur la première ligne (en choisissant le sprite le plus adapté au ton et au contexte de ta réponse), puis écris ta réponse normalement.`
       : '';
     const cortexHint = `\n\nContexte Cørtex : nous sommes le ${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. L'utilisateur travaille sur son jeu Middle-Perfect (Construct 3) et utilise Cørtex comme second cerveau.`;
 
@@ -176,7 +218,7 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     const raw = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
     if (!raw) throw new Error('Réponse vide de Gemini.');
 
-    let chosen = activeSprite || spriteNames[0] || '';
+    let chosen = activeSprite || (sprites[0]?.name || '');
     let cleanText = raw.trim();
     const m = cleanText.match(/^\[SPRITE\s*:\s*([^\]]+)\]\s*/i);
     if (m) {
@@ -228,26 +270,30 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
         ${subTab === 'sprites' ? `
           <div class="full-cols">
             <section class="card full-card">
-              <h2>Ajouter un sprite</h2>
+              <h2>Importer des sprites (lot complet)</h2>
               <div class="pl-import">
-                <input id="kn-sp-name" placeholder="Expression / contexte (ex: neutre, sourire, froide, jalouse, calcul...)" class="crt-in">
+                <label class="crt-btn pl-file">+ Importer toutes les images d'un coup (PNG / WEBP)<input id="kn-sp-file" type="file" accept="image/*" multiple hidden></label>
+                <label class="crt-check"><input type="checkbox" id="kn-auto-ai" ${key ? 'checked' : ''}><span>Analyse IA automatique (Gemini assigne nom + rôle)</span></label>
+                <input id="kn-sp-name" placeholder="Ou nom manuel (pour 1 image sans IA)" class="crt-in">
                 <div class="kn-chips">
                   ${['neutre', 'sourire', 'calcul', 'froide', 'jalouse', 'inquiétante', 'surprise', 'satisfaite'].map(n => `<button type="button" class="crt-btn kn-chip" data-chip="${n}">${n}</button>`).join('')}
                 </div>
-                <label class="crt-btn pl-file">+ Choisir image sprite (PNG / WEBP transparent)<input id="kn-sp-file" type="file" accept="image/*" hidden></label>
-                <div class="lbl" style="font-size:15px">Kanade choisira automatiquement le sprite le plus adapté selon son humeur et ce que tu lui dis. Les sprites sont synchronisés PC ↔ Mobile.</div>
+                ${importProg ? `<div class="advice" id="kn-prog">${esc(importProg)}</div>` : '<div id="kn-prog"></div>'}
+                ${sprites.length && key ? '<button class="crt-btn" id="kn-reanalyze">✦ Ré-analyser les sprites sans rôle avec Gemini</button>' : ''}
+                <div class="lbl" style="font-size:15px">Sélectionne tout ton dossier de sprites d'un seul coup : Gemini observe chaque expression et décide quand l'utiliser. Synchronisé PC ↔ Mobile.</div>
               </div>
             </section>
             <section class="card full-card">
               <h2>Sprites enregistrés (${sprites.length})</h2>
               <div class="kn-sp-grid full-scroll">
                 ${sprites.length ? sprites.map(s => `
-                  <div class="kn-sp-item ${s.name === activeSprite ? 'on' : ''}" data-pick-sp="${esc(s.name)}">
+                  <div class="kn-sp-item ${s.name === activeSprite ? 'on' : ''}" data-pick-sp="${esc(s.name)}" title="${esc(s.usage || s.name)}">
                     <img src="${esc(s.dataUrl)}" alt="${esc(s.name)}">
                     <div class="kn-sp-foot">
                       <b>${esc(s.name)}</b>
                       <button class="crt-btn crt-danger pl-del" data-del-sp="${esc(s.id)}" title="Supprimer">×</button>
                     </div>
+                    ${s.usage ? `<div class="lbl" style="font-size:13px;line-height:1.1">${esc(s.usage)}</div>` : ''}
                   </div>`).join('') : '<div class="lbl">Aucun sprite ajouté pour le moment.</div>'}
               </div>
             </section>
@@ -300,20 +346,60 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     if (subTab === 'sprites') {
       root.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => { root.querySelector('#kn-sp-name').value = b.dataset.chip; });
       root.querySelector('#kn-sp-file').onchange = async e => {
-        const f = e.target.files[0]; if (!f) return;
-        const nameInput = root.querySelector('#kn-sp-name').value.trim();
-        const name = nameInput || f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'neutre';
-        try {
-          const dataUrl = await compressSprite(f);
-          sprites.push({ id: `sp-${Date.now()}`, name, dataUrl });
-          activeSprite = name;
-          statusMsg = '';
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const useAi = root.querySelector('#kn-auto-ai')?.checked && !!(localStorage.getItem(LS_KEY) || '').trim();
+        const manualName = root.querySelector('#kn-sp-name').value.trim();
+        let added = 0;
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          importProg = `Traitement ${i + 1}/${files.length}${useAi ? ' · analyse Gemini…' : '…'} (${f.name})`;
           drawKanade(root);
-          await saveSprites();
-        } catch (err) {
-          statusMsg = `[ERREUR SPRITE : ${err.message}]`;
-          drawKanade(root);
+          try {
+            const dataUrl = await compressSprite(f);
+            let name = (files.length === 1 && manualName)
+              ? manualName
+              : (f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || `sprite_${sprites.length + 1}`);
+            let usage = '';
+            if (useAi) {
+              const info = await analyzeSpriteWithGemini(dataUrl, sprites.map(s => s.name));
+              if (info && info.name) {
+                let unique = info.name, n = 2;
+                while (sprites.some(s => s.name === unique)) unique = `${info.name}_${n++}`;
+                name = unique;
+                usage = info.usage || '';
+              }
+            }
+            sprites.push({ id: `sp-${Date.now()}-${i}`, name, usage, dataUrl });
+            activeSprite = name;
+            added++;
+          } catch (err) {
+            statusMsg = `[ERREUR ${f.name} : ${err.message}]`;
+          }
         }
+        importProg = `[OK : ${added}/${files.length} sprite(s) importé(s)${useAi ? ' et analysé(s) par Gemini' : ''}]`;
+        drawKanade(root);
+        await saveSprites();
+      };
+      const reBtn = root.querySelector('#kn-reanalyze');
+      if (reBtn) reBtn.onclick = async () => {
+        const todo = sprites.filter(s => !s.usage);
+        if (!todo.length) { importProg = '[TOUS LES SPRITES ONT DÉJÀ UN RÔLE]'; drawKanade(root); return; }
+        for (let i = 0; i < todo.length; i++) {
+          const sp = todo[i];
+          importProg = `Analyse Gemini ${i + 1}/${todo.length} (${sp.name})…`;
+          drawKanade(root);
+          const info = await analyzeSpriteWithGemini(sp.dataUrl, sprites.filter(x => x.id !== sp.id).map(x => x.name));
+          if (info && info.name) {
+            let unique = info.name, n = 2;
+            while (sprites.some(x => x.id !== sp.id && x.name === unique)) unique = `${info.name}_${n++}`;
+            sp.name = unique;
+            sp.usage = info.usage || '';
+          }
+        }
+        importProg = `[OK : ${todo.length} sprite(s) analysé(s)]`;
+        drawKanade(root);
+        await saveSprites();
       };
       root.querySelectorAll('[data-pick-sp]').forEach(el => el.onclick = () => { activeSprite = el.dataset.pickSp; drawKanade(root); });
       root.querySelectorAll('[data-del-sp]').forEach(b => b.onclick = async e => {
