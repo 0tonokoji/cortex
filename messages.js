@@ -3,10 +3,14 @@
 // Sur mobile : accès direct via beeper:// (l'API locale tourne sur le PC).
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken';
+  const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken', LS_CLOSED = 'cortex.closedChats';
   const DEFAULT_URL = 'http://localhost:23373';
 
   let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null, replyTo = null;
+  let closedChats = {};
+  try { closedChats = JSON.parse(localStorage.getItem(LS_CLOSED) || '{}') || {}; } catch { closedChats = {}; }
+  const saveClosed = () => localStorage.setItem(LS_CLOSED, JSON.stringify(closedChats));
+  const chatStamp = c => String(c.lastActivity || c.lastMessage?.timestamp || c.preview?.timestamp || c.preview?.text || '');
 
   const cfg = () => ({
     url: (localStorage.getItem(LS_URL) || DEFAULT_URL).trim().replace(/\/+$/, ''),
@@ -43,8 +47,8 @@
       svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#4da6ff" d="M2 2h12v9H7l-3 3v-3H2V2zm2 3v1h8V5H4zm0 2v1h5V7H4z"/></svg>'
     };
     if (raw.includes('discord')) return {
-      code: 'DC', name: 'Discord', color: '#7c8cff',
-      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#7c8cff" d="M3 3h10v1h2v8h-3l-1-1H5l-1 1H1V4h2V3zm2 3v2h2V6H5zm4 0v2h2V6H9z"/></svg>'
+      code: 'DC', name: 'Discord', color: '#4752c4',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#4752c4" d="M3 3h10v1h2v8h-3l-1-1H5l-1 1H1V4h2V3zm2 3v2h2V6H5zm4 0v2h2V6H9z"/></svg>'
     };
     if (raw.includes('telegram')) return {
       code: 'TG', name: 'Telegram', color: '#29b6f6',
@@ -119,12 +123,33 @@
     return isNaN(d) ? '' : d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   };
 
+  function checkReopenClosed(list) {
+    let changed = false;
+    for (const c of list) {
+      const id = chatId(c);
+      if (closedChats[id] !== undefined) {
+        const unread = Number(c.unreadCount || 0);
+        const stamp = chatStamp(c);
+        if (unread > 0 || (stamp && stamp !== closedChats[id])) {
+          delete closedChats[id];
+          changed = true;
+        }
+      }
+    }
+    if (changed) saveClosed();
+  }
+
   async function loadChats(root) {
     try {
       const res = await bpFetch('/v1/chats');
       chats = normChats(res);
+      checkReopenClosed(chats);
       statusMsg = '';
-      if (!activeChatId && chats.length) activeChatId = chatId(chats[0]);
+      if (activeChatId && closedChats[activeChatId] !== undefined) activeChatId = '';
+      if (!activeChatId) {
+        const firstVisible = chats.find(c => closedChats[chatId(c)] === undefined);
+        if (firstVisible) activeChatId = chatId(firstVisible);
+      }
       if (activeChatId) await loadMessages(root, false);
       else if (root && root.isConnected) drawChat(root);
     } catch (e) {
@@ -244,17 +269,22 @@
 
   function drawChat(root) {
     const { url, token } = cfg();
-    const filtered = chats.filter(c => !searchQ || chatName(c).toLowerCase().includes(searchQ.toLowerCase()));
+    const filtered = chats.filter(c => {
+      const id = chatId(c);
+      if (!searchQ && closedChats[id] !== undefined) return false;
+      return !searchQ || chatName(c).toLowerCase().includes(searchQ.toLowerCase());
+    });
     const active = chats.find(c => chatId(c) === activeChatId);
 
     root.innerHTML = `
       <div class="pl-head-row">
         <div>
           <h1>Messagerie · Beeper</h1>
-          <p class="sub" style="margin-bottom:6px">WhatsApp · Instagram · SMS en direct dans Cørtex ${token && !statusMsg ? '<span class="badge reel">connecté</span>' : '<span class="badge demo">config</span>'}</p>
+          <p class="sub" style="margin-bottom:6px">WhatsApp · Instagram · SMS · Discord ${token && !statusMsg ? '<span class="badge reel">connecté</span>' : '<span class="badge demo">config</span>'}</p>
         </div>
         <div class="chat-actions">
           ${active ? '<button class="crt-btn" id="bp-mark-read" title="Marquer cette conversation comme lue">✓ Lu</button>' : ''}
+          ${active ? '<button class="crt-btn crt-danger" id="bp-close-chat" title="Fermer la conversation (réapparaîtra si nouveau message)">✕ Fermer</button>' : ''}
           ${token ? '<button class="crt-btn" id="bp-refresh">↻ Rafraîchir</button>' : ''}
           <a class="crt-btn" href="beeper://">↗ App Beeper</a>
         </div>
@@ -330,9 +360,20 @@
         drawChat(root);
       }
     };
+    const cc = root.querySelector('#bp-close-chat');
+    if (cc) cc.onclick = () => {
+      if (!activeChatId) return;
+      const c = chats.find(x => chatId(x) === activeChatId);
+      closedChats[activeChatId] = c ? chatStamp(c) : String(Date.now());
+      saveClosed();
+      activeChatId = ''; messages = []; lastFeedSig = ''; replyTo = null;
+      statusMsg = '[CONVERSATION FERMÉE — RÉAPPARAÎTRA AU PROCHAIN MESSAGE]';
+      drawChat(root);
+    };
     root.querySelector('#bp-search').oninput = e => { searchQ = e.target.value; drawChat(root); root.querySelector('#bp-search').focus(); };
     root.querySelectorAll('[data-cid]').forEach(b => b.onclick = () => {
       activeChatId = b.dataset.cid;
+      if (closedChats[activeChatId] !== undefined) { delete closedChats[activeChatId]; saveClosed(); }
       messages = []; lastFeedSig = ''; replyTo = null;
       drawChat(root);
       loadMessages(root, false);
