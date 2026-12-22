@@ -5,6 +5,49 @@
   const LS_KEY = 'cortex.geminiKey', LS_MODEL = 'cortex.geminiModel';
   const LS_SPRITES = 'cortex.kanadeSprites', LS_HIST = 'cortex.kanadeHistory';
   const LS_SB_URL = 'cortex.sbUrl', LS_SB_KEY = 'cortex.sbKey';
+  const LS_R2_URL = 'cortex.r2Url', LS_R2_KEY = 'cortex.r2Key';
+  const DEFAULT_R2_URL = 'https://cortex-audio.cortex-0tonokoji.workers.dev';
+
+  // --- IndexedDB local pour les sprites HD (évite la limite 5 Mo de localStorage) ---
+  function openSpDB() {
+    return new Promise((res, rej) => {
+      const req = indexedDB.open('cortex-kanade-db', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('sprites', { keyPath: 'id' });
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+  const spDbOp = async (mode, fn) => {
+    const db = await openSpDB();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('sprites', mode), st = tx.objectStore('sprites');
+      const out = fn(st);
+      if (out && typeof out.onsuccess !== 'undefined') { out.onsuccess = () => res(out.result); out.onerror = () => rej(out.error); }
+      else { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }
+    });
+  };
+  const spDbAll = () => spDbOp('readonly', st => st.getAll());
+  const spDbPut = s => spDbOp('readwrite', st => st.put(s));
+  const spDbDel = id => spDbOp('readwrite', st => st.delete(id));
+  const spDbClear = () => spDbOp('readwrite', st => st.clear());
+
+  function r2Cfg() {
+    const url = (localStorage.getItem(LS_R2_URL) || DEFAULT_R2_URL).trim().replace(/\/+$/, '');
+    const key = (localStorage.getItem(LS_R2_KEY) || '').trim();
+    return url && key ? { url, key } : null;
+  }
+  async function uploadSpriteToR2(id, blob) {
+    const r2 = r2Cfg();
+    if (!r2) return '';
+    const ext = blob.type === 'image/png' ? 'png' : 'webp';
+    const path = `sprites/${encodeURIComponent(id)}.${ext}`;
+    const up = await fetch(`${r2.url}/${path}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': blob.type || 'image/webp', 'X-Cortex-Key': r2.key },
+      body: blob
+    });
+    return up.ok ? `${r2.url}/${path}` : '';
+  }
 
   const SYSTEM_PROMPT = `Personnalité IA — Kanade Otonokoji
 
@@ -85,15 +128,25 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
 
   // --- État en mémoire ---
   const readJSON = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? def; } catch { return def; } };
-  let sprites = readJSON(LS_SPRITES, []); // [{ id, name, usage, dataUrl }]
+  let sprites = readJSON(LS_SPRITES, []); // [{ id, name, usage, url?, dataUrl? }]
   let history = readJSON(LS_HIST, []);    // [{ role: 'user'|'model', text, sprite, ts }]
   let activeSprite = sprites[0]?.name || '';
   let subTab = 'chat'; // 'chat' | 'sprites'
   let busy = false, statusMsg = '', cloudLoaded = false, importProg = '', editingSpId = '', stopAi = false;
+  const spriteSrc = s => s?.url || s?.dataUrl || '';
 
   async function saveSprites() {
-    localStorage.setItem(LS_SPRITES, JSON.stringify(sprites));
-    await cloudSet('kanade_sprites', JSON.stringify(sprites));
+    // Sauvegarde HD en IndexedDB local
+    try {
+      await spDbClear();
+      for (const s of sprites) await spDbPut(s);
+    } catch {}
+    // Métadonnées légères (avec URLs R2) dans Supabase + localStorage
+    const light = sprites.map(s => s.url
+      ? { id: s.id, name: s.name, usage: s.usage || '', url: s.url }
+      : { id: s.id, name: s.name, usage: s.usage || '', dataUrl: s.dataUrl || '' });
+    try { localStorage.setItem(LS_SPRITES, JSON.stringify(light)); } catch {}
+    await cloudSet('kanade_sprites', JSON.stringify(light));
   }
   async function saveHistory() {
     const trimmed = history.slice(-40);
@@ -102,12 +155,21 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     await cloudSet('kanade_history', JSON.stringify(trimmed));
   }
   async function syncFromCloud(root) {
+    // 1. Charge d'abord IndexedDB local HD
+    try {
+      const idb = await spDbAll();
+      if (idb && idb.length) sprites = idb;
+    } catch {}
     const [spRaw, hRaw] = await Promise.all([cloudGet('kanade_sprites'), cloudGet('kanade_history')]);
     let changed = false;
     if (spRaw) {
       try {
         const parsed = JSON.parse(spRaw);
-        if (Array.isArray(parsed)) { sprites = parsed; localStorage.setItem(LS_SPRITES, JSON.stringify(parsed)); changed = true; }
+        if (Array.isArray(parsed) && parsed.length) {
+          sprites = parsed;
+          try { localStorage.setItem(LS_SPRITES, JSON.stringify(parsed)); } catch {}
+          changed = true;
+        }
       } catch {}
     }
     if (hRaw) {
@@ -122,13 +184,13 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     if (changed && root && root.isConnected) drawKanade(root);
   }
 
-  // Redimensionne proprement un sprite en conservant la transparence (WebP léger pour supporter 35+ sprites)
-  function compressSprite(file) {
+  // Conserve une vraie qualité HD (jusqu'à 1080 px, WebP 0.92 ou PNG transparent)
+  function compressSpriteHD(file) {
     return new Promise((res, rej) => {
       const img = new Image(), url = URL.createObjectURL(file);
       img.onload = () => {
         URL.revokeObjectURL(url);
-        const max = 380;
+        const max = 1080;
         let w = img.width, h = img.height;
         if (w > max || h > max) {
           const s = max / Math.max(w, h);
@@ -137,11 +199,38 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
         const cv = document.createElement('canvas');
         cv.width = w; cv.height = h;
         cv.getContext('2d').drawImage(img, 0, 0, w, h);
-        const out = cv.toDataURL('image/webp', 0.78);
-        res(out.startsWith('data:image/webp') ? out : cv.toDataURL('image/png'));
+        cv.toBlob(blob => {
+          if (!blob) return rej(new Error('Encodage impossible'));
+          const fr = new FileReader();
+          fr.onload = () => res({ blob, dataUrl: fr.result });
+          fr.onerror = () => rej(new Error('Lecture impossible'));
+          fr.readAsDataURL(blob);
+        }, 'image/webp', 0.92);
       };
       img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Image invalide')); };
       img.src = url;
+    });
+  }
+
+  // Crée une miniature base64 légère (300 px) uniquement pour l'analyse Gemini Vision
+  async function toVisionBase64(sp) {
+    const src = spriteSrc(sp);
+    if (!src) return null;
+    return new Promise(res => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const max = 300;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) { const s = max / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s); }
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        const d = cv.toDataURL('image/webp', 0.78);
+        const m = d.match(/^data:([^;]+);base64,(.+)$/);
+        res(m ? { mime: m[1], data: m[2] } : null);
+      };
+      img.onerror = () => res(null);
+      img.src = src;
     });
   }
 
@@ -170,10 +259,10 @@ Règles :
 - Évite ces noms déjà utilisés : ${existingNames.slice(-40).join(', ') || 'aucun'}.`
     }];
     for (let i = 0; i < batch.length; i++) {
-      const m = batch[i].dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-      if (!m) continue;
+      const v = await toVisionBase64(batch[i]);
+      if (!v) continue;
       parts.push({ text: `Image ${i + 1} :` });
-      parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+      parts.push({ inline_data: { mime_type: v.mime, data: v.data } });
     }
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
@@ -303,7 +392,7 @@ Règles :
               <div class="kn-sp-grid full-scroll">
                 ${sprites.length ? sprites.map(s => editingSpId === s.id ? `
                   <div class="kn-sp-item on kn-sp-edit">
-                    <img src="${esc(s.dataUrl)}" alt="${esc(s.name)}">
+                    <img src="${esc(spriteSrc(s))}" alt="${esc(s.name)}">
                     <input class="crt-in" id="ed-sp-name" value="${esc(s.name)}" placeholder="Nom expression" style="font-size:16px;padding:3px 6px">
                     <input class="crt-in" id="ed-sp-usage" value="${esc(s.usage || '')}" placeholder="Quand l'utiliser..." style="font-size:15px;padding:3px 6px">
                     <div style="display:flex;gap:4px">
@@ -312,7 +401,7 @@ Règles :
                     </div>
                   </div>` : `
                   <div class="kn-sp-item ${s.name === activeSprite ? 'on' : ''}" data-pick-sp="${esc(s.name)}" title="${esc(s.usage || s.name)}">
-                    <img src="${esc(s.dataUrl)}" alt="${esc(s.name)}">
+                    <img src="${esc(spriteSrc(s))}" alt="${esc(s.name)}">
                     <div class="kn-sp-foot">
                       <b>${esc(s.name)}</b>
                       <div style="display:flex;gap:3px">
@@ -331,7 +420,7 @@ Règles :
               <h2>Kanade ${sp ? `· [${esc(sp.name)}]` : ''}</h2>
               <div class="kn-stage">
                 ${sp
-                  ? `<img class="kn-sprite" src="${esc(sp.dataUrl)}" alt="${esc(sp.name)}">`
+                  ? `<img class="kn-sprite" src="${esc(spriteSrc(sp))}" alt="${esc(sp.name)}">`
                   : `<div class="kn-empty">Aucun sprite configuré.<br><button class="crt-btn" style="margin-top:10px" data-ktab="sprites">+ Ajouter des sprites</button></div>`}
                 <div class="kn-mood">${sp ? esc(sp.name) : 'en attente'}</div>
               </div>
@@ -381,11 +470,15 @@ Règles :
           const pEl = root.querySelector('#kn-prog');
           if (pEl) { pEl.className = 'advice'; pEl.textContent = importProg; }
           try {
-            const dataUrl = await compressSprite(f);
+            const { blob, dataUrl } = await compressSpriteHD(f);
+            const id = `sp-${Date.now()}-${i}`;
             const base = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || `sprite_${sprites.length + 1}`;
             let unique = base, n = 2;
             while (sprites.some(x => x.name === unique)) unique = `${base}_${n++}`;
-            sprites.push({ id: `sp-${Date.now()}-${i}`, name: unique, usage: '', dataUrl });
+            const r2Url = await uploadSpriteToR2(id, blob).catch(() => '');
+            sprites.push(r2Url
+              ? { id, name: unique, usage: '', url: r2Url }
+              : { id, name: unique, usage: '', dataUrl });
             if (!activeSprite) activeSprite = unique;
             added++;
           } catch (err) {
