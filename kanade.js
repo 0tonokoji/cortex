@@ -155,44 +155,47 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     return m;
   }
 
-  // --- Analyse visuelle d'un sprite via Gemini Vision ---
-  async function analyzeSpriteWithGemini(dataUrl, existingNames) {
+  // --- Analyse visuelle par lots (5 sprites / requête Gemini = évite la limite 15 req/min du gratuit) ---
+  async function analyzeBatchWithGemini(batch, existingNames, retry = 0) {
     const key = (localStorage.getItem(LS_KEY) || '').trim();
     const model = getModel();
     if (!key) return null;
-    const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (!m) return null;
-    const prompt = `Tu vois un sprite de personnage (Kanade Otonokoji). Analyse son expression faciale, son regard et sa posture.
-Réponds UNIQUEMENT en JSON valide (sans markdown) sous la forme :
-{"name":"mot_cle_court","usage":"quand utiliser ce sprite en 1 courte phrase en français"}
+    const parts = [{
+      text: `Tu vois ${batch.length} sprites de Kanade Otonokoji, numérotés de 1 à ${batch.length} dans l'ordre.
+Analyse l'expression faciale, le regard et la posture de CHAQUE image.
+Réponds UNIQUEMENT en JSON valide (sans markdown), sous forme de tableau de ${batch.length} objets dans le même ordre :
+[{"name":"mot_cle_court","usage":"quand utiliser ce sprite en 1 courte phrase en français"}]
 Règles :
-- "name" : 1 à 2 mots en français, minuscules, sans espaces (utilise _), ex: sourire_doux, regard_froid, inquietante, surprise, jalouse, calcul, neutre, sourire_malicieux, dedain, colere_froide.
-- Évite de réutiliser un nom déjà pris : ${existingNames.join(', ') || 'aucun'}.`;
+- "name" : 1 à 2 mots en français, minuscules, sans espaces (utilise _), tous uniques entre eux.
+- Évite ces noms déjà utilisés : ${existingNames.slice(-40).join(', ') || 'aucun'}.`
+    }];
+    for (let i = 0; i < batch.length; i++) {
+      const m = batch[i].dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (!m) continue;
+      parts.push({ text: `Image ${i + 1} :` });
+      parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+    }
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            role: 'user',
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: m[1], data: m[2] } }
-            ]
-          }]
-        })
+        body: JSON.stringify({ contents: [{ role: 'user', parts }] })
       });
+      if (r.status === 429 && retry < 2) {
+        await new Promise(res => setTimeout(res, 15000));
+        return analyzeBatchWithGemini(batch, existingNames, retry + 1);
+      }
       if (!r.ok) return null;
       const j = await r.json();
       const txt = (j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '').trim();
-      const jsonMatch = txt.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) return null;
-      const parsed = JSON.parse(jsonMatch[0]);
-      if (parsed && parsed.name) {
-        return {
-          name: String(parsed.name).trim().toLowerCase().replace(/\s+/g, '_').slice(0, 32),
-          usage: String(parsed.usage || '').trim().slice(0, 140)
-        };
+      const arrMatch = txt.match(/\[[\s\S]*\]/);
+      if (!arrMatch) return null;
+      const parsed = JSON.parse(arrMatch[0]);
+      if (Array.isArray(parsed)) {
+        return parsed.map(x => x && x.name ? {
+          name: String(x.name).trim().toLowerCase().replace(/\s+/g, '_').slice(0, 32),
+          usage: String(x.usage || '').trim().slice(0, 140)
+        } : null);
       }
     } catch {}
     return null;
@@ -411,24 +414,31 @@ Règles :
         if (!list.length) return;
         stopAi = false;
         if (stopBtn) stopBtn.hidden = false;
+        const BATCH = 5;
         let done = 0;
-        for (let i = 0; i < list.length; i++) {
+        for (let i = 0; i < list.length; i += BATCH) {
           if (stopAi) break;
-          const sp = list[i];
-          importProg = `Analyse Gemini ${i + 1}/${list.length} (${sp.name})…`;
+          const chunk = list.slice(i, i + BATCH);
+          importProg = `Analyse Gemini par lot (${Math.min(i + chunk.length, list.length)}/${list.length})…`;
           const pEl = root.querySelector('#kn-prog');
           if (pEl) { pEl.className = 'advice'; pEl.textContent = importProg; }
-          const info = await analyzeSpriteWithGemini(sp.dataUrl, sprites.filter(x => x.id !== sp.id).map(x => x.name));
-          if (info && info.name) {
-            let unique = info.name, n = 2;
-            while (sprites.some(x => x.id !== sp.id && x.name === unique)) unique = `${info.name}_${n++}`;
-            if (activeSprite === sp.name) activeSprite = unique;
-            sp.name = unique;
-            sp.usage = info.usage || '';
-            done++;
+          const existing = sprites.filter(x => !chunk.includes(x)).map(x => x.name);
+          const results = await analyzeBatchWithGemini(chunk, existing);
+          if (results) {
+            for (let k = 0; k < chunk.length; k++) {
+              const sp = chunk[k], info = results[k];
+              if (info && info.name) {
+                let unique = info.name, n = 2;
+                while (sprites.some(x => x.id !== sp.id && x.name === unique)) unique = `${info.name}_${n++}`;
+                if (activeSprite === sp.name) activeSprite = unique;
+                sp.name = unique;
+                sp.usage = info.usage || '';
+                done++;
+              }
+            }
           }
-          // Sauvegarde régulière toutes les 5 images
-          if ((i + 1) % 5 === 0) await saveSprites();
+          await saveSprites();
+          if (i + BATCH < list.length && !stopAi) await new Promise(res => setTimeout(res, 1800));
         }
         importProg = stopAi ? `[ARRÊTÉ : ${done} sprite(s) analysé(s)]` : `[OK : ${done}/${list.length} sprite(s) analysé(s) et intégrés]`;
         await saveSprites();
