@@ -647,11 +647,15 @@
           <h2>Bibliothèque partagée (PC ↔ Mobile)</h2>
           <div class="lbl" style="font-size:16px;margin-bottom:8px">Audio sur <b>Cloudflare R2 (10 Go gratuits, sans limite 50 Mo)</b> + liste sur <b>Supabase</b>. Clés stockées uniquement sur cet appareil.</div>
           <div style="display:flex;flex-direction:column;gap:6px">
+            <label class="lbl" style="font-size:15px">URL Worker R2</label>
             <input id="r2-url" value="${esc(r2Url)}" placeholder="URL Worker Cloudflare R2" class="crt-in">
+            <label class="lbl" style="font-size:15px">Clé d'upload R2 (X-Cortex-Key)</label>
             <input id="r2-key" type="password" value="${esc(r2Key)}" placeholder="Clé d'upload R2 (X-Cortex-Key)" class="crt-in">
+            <label class="lbl" style="font-size:15px">URL Supabase</label>
             <input id="sb-url" value="${esc(sbUrl)}" placeholder="https://xxxx.supabase.co" class="crt-in">
-            <input id="sb-key" type="password" value="${esc(sbKey)}" placeholder="Clé publishable / anon Supabase" class="crt-in">
-            <div style="display:flex;gap:8px">
+            <label class="lbl" style="font-size:15px">Clé Supabase (commence par sb_publishable_...)</label>
+            <input id="sb-key" type="password" value="${esc(sbKey)}" placeholder="Clé publishable Supabase (sb_publishable_...)" class="crt-in">
+            <div style="display:flex;gap:8px;margin-top:4px">
               <input id="sb-bucket" value="${esc(sbBucket)}" placeholder="Bucket (ex: cortex-audio)" class="crt-in" style="flex:1">
               <button class="crt-btn" id="sb-save">Sauver</button>
               <button class="crt-btn" id="sb-sync">⇄ Sync</button>
@@ -773,6 +777,12 @@ alter table cortex_tracks disable row level security;
     root.querySelector('#sb-sync').onclick = async () => {
       saveCloudInputs();
       const msgEl = root.querySelector('#sb-msg'), progEl = root.querySelector('#sb-prog');
+      const kSb = (localStorage.getItem(LS_SB_KEY) || '').trim();
+      if (kSb && !kSb.startsWith('sb_publishable_') && !kSb.startsWith('eyJ')) {
+        syncStatus = '[ERREUR : la clé Supabase doit commencer par sb_publishable_... (pas la clé R2 !)]';
+        msgEl.textContent = syncStatus;
+        return;
+      }
       msgEl.textContent = '[SYNCHRONISATION EN COURS...]';
       progEl.hidden = false;
       progEl.innerHTML = `<div class="sb-usage-head"><span>Préparation...</span><span>0 %</span></div><div class="sb-usage-bar"><i style="width:0%"></i></div>`;
