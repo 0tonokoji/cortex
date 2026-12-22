@@ -78,11 +78,55 @@
   const normUrl = u => String(u || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
   const msgId = m => m.id || m.messageID || '';
   const msgReactions = m => Array.isArray(m.reactions) ? m.reactions : [];
+  const assetCache = new Map();
+  const isImageUrl = u => /\.(png|jpe?g|gif|webp|bmp|avif)(\?|$)/i.test(String(u || ''));
+  const isImageAtt = a => {
+    const t = String(a?.type || '').toLowerCase();
+    const mime = String(a?.mimeType || a?.mimetype || '').toLowerCase();
+    const u = a?.srcURL || a?.url || a?.href || a?.fileName || '';
+    return t === 'img' || t === 'image' || t === 'sticker' || mime.startsWith('image/') || isImageUrl(u);
+  };
+  function renderImgTag(src, assetUrl, alt) {
+    if (src) return `<img class="bp-img" src="${esc(src)}" alt="${esc(alt || 'Image')}" loading="lazy">`;
+    if (assetCache.has(assetUrl)) return `<img class="bp-img" src="${esc(assetCache.get(assetUrl))}" alt="${esc(alt || 'Image')}" loading="lazy">`;
+    return `<img class="bp-img bp-img-load" data-bp-asset="${esc(assetUrl)}" alt="${esc(alt || 'Image')}">`;
+  }
+  async function hydrateAssets(root) {
+    const imgs = root.querySelectorAll('img[data-bp-asset]');
+    if (!imgs.length) return;
+    const { url, token } = cfg();
+    if (!token) return;
+    for (const img of imgs) {
+      const raw = img.dataset.bpAsset;
+      if (!raw) continue;
+      if (assetCache.has(raw)) {
+        img.src = assetCache.get(raw);
+        img.classList.remove('bp-img-load');
+        img.removeAttribute('data-bp-asset');
+        continue;
+      }
+      try {
+        const r = await fetch(`${url}/v1/assets/serve?url=${encodeURIComponent(raw)}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!r.ok) continue;
+        const blobUrl = URL.createObjectURL(await r.blob());
+        assetCache.set(raw, blobUrl);
+        if (img.isConnected) {
+          img.src = blobUrl;
+          img.classList.remove('bp-img-load');
+          img.removeAttribute('data-bp-asset');
+        }
+      } catch {}
+    }
+  }
+
   function formatMsgHtml(m) {
     const raw = msgText(m);
     const urlRe = /https?:\/\/[^\s<>"')]+/gi;
     const seen = new Set();
     let hasIgReel = false;
+    const inlineImgs = [];
     let html = esc(raw).replace(urlRe, match => {
       const clean = match.replace(/[.,!?;:]+$/, '');
       const trail = match.slice(clean.length);
@@ -92,14 +136,26 @@
       if (seen.has(norm) || (isReel && hasIgReel)) return '';
       seen.add(norm);
       if (isReel) hasIgReel = true;
+      if (isImageUrl(clean) && !badge) {
+        inlineImgs.push(renderImgTag(clean, '', 'Image'));
+        return '';
+      }
       const label = badge || (clean.length > 48 ? clean.slice(0, 45) + '…' : clean);
       return `<a class="bp-link ${badge ? 'bp-link-btn' : ''}" href="${clean}" target="_blank" rel="noopener noreferrer">${label}</a>${trail}`;
     }).trim();
-    // Liens / médias attachés (ex. Reel ou post partagé via Beeper)
+    // Liens & images attachées (WhatsApp, Instagram, Discord, SMS via Beeper)
     const atts = Array.isArray(m.attachments) ? m.attachments : [];
-    const extra = [];
+    const extra = [...inlineImgs];
     for (const a of atts) {
-      const u = a?.url || a?.srcURL || a?.href || a?.link || '';
+      const u = a?.srcURL || a?.url || a?.href || a?.link || '';
+      if (isImageAtt(a) && u) {
+        const norm = normUrl(u);
+        if (seen.has(norm)) continue;
+        seen.add(norm);
+        if (/^https?:\/\//i.test(u)) extra.push(renderImgTag(u, '', a.fileName || 'Image'));
+        else extra.push(renderImgTag('', u, a.fileName || 'Image'));
+        continue;
+      }
       if (u && /^https?:\/\//i.test(u)) {
         const norm = normUrl(u);
         const badge = linkBadge(u) || `↗ ${a.fileName || a.type || 'Ouvrir le lien'}`;
@@ -191,7 +247,18 @@
     box.querySelector('#bp-reply-cancel').onclick = () => { replyTo = null; updateReplyBanner(root); };
   }
 
+  function openLightbox(src) {
+    if (!src) return;
+    const lb = document.createElement('div');
+    lb.className = 'bp-lightbox';
+    lb.innerHTML = `<img src="${esc(src)}" alt="Image">`;
+    lb.onclick = () => lb.remove();
+    document.body.appendChild(lb);
+  }
+
   function bindFeedButtons(root) {
+    hydrateAssets(root);
+    root.querySelectorAll('.bp-img').forEach(img => img.onclick = () => { if (img.src) openLightbox(img.src); });
     root.querySelectorAll('[data-reply]').forEach(b => b.onclick = () => {
       const mid = b.dataset.reply;
       const m = messages.find(x => msgId(x) === mid);
