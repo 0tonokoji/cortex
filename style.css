@@ -157,3 +157,18 @@ h2::before{content:"// "}
 .sb-usage-head{display:flex;justify-content:space-between;gap:8px;font-size:16px;color:var(--mut);margin-bottom:4px;text-transform:uppercase}
 .sb-usage-bar{height:10px;background:var(--bg);border:1px solid var(--g2);padding:1px}
 .sb-usage-bar i{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--g) 0 5px,transparent 5px 7px);box-shadow:var(--glow)}
+
+/* ===== Écran de verrouillage (code premier lancement) ===== */
+#lock-screen{position:fixed;inset:0;z-index:100;background:rgba(2,13,7,.98);display:grid;place-items:center;padding:16px}
+#lock-screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px)}
+.lock-box{position:relative;z-index:1;width:100%;max-width:340px;background:var(--bg2);border:2px solid var(--g);box-shadow:var(--glow),inset 0 0 24px #0a3a1d}
+.lock-bar{padding:3px 10px;background:repeating-linear-gradient(0deg,var(--g3) 0 2px,var(--g4) 2px 4px);border-bottom:2px solid var(--g2);color:var(--g);text-shadow:var(--glow);font-size:19px;letter-spacing:1px}
+.lock-body{padding:18px;text-align:center}
+.lock-title{font-size:28px;color:var(--g);text-shadow:var(--glow);margin-bottom:4px;letter-spacing:1px}
+.lock-dots{font-size:32px;color:var(--g);text-shadow:var(--glow);margin:14px 0 16px;letter-spacing:4px}
+.lock-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.lock-pad button{background:var(--bg);color:var(--g);border:2px solid var(--g2);padding:12px 0;font:24px/1 "VT323","Courier New",monospace;cursor:pointer}
+.lock-pad button:hover,.lock-pad button:active{background:var(--g4);border-color:var(--g);box-shadow:var(--glow)}
+.lock-msg{margin-top:12px;font-size:18px;letter-spacing:1px}
+.lock-box.shake{animation:lk-shake .28s linear}
+@keyframes lk-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
