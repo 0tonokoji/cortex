@@ -1,0 +1,37 @@
+{
+  "name": "cortex-desktop",
+  "version": "1.0.0",
+  "description": "Cørtex — second cerveau (application Windows)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:exe": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.arka.cortex",
+    "productName": "Cørtex",
+    "files": [
+      "main.js",
+      "icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "icon.png",
+      "artifactName": "Cortex.exe"
+    },
+    "directories": {
+      "output": "dist"
+    }
+  }
+}
