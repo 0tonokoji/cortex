@@ -6,7 +6,7 @@
   const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken';
   const DEFAULT_URL = 'http://localhost:23373';
 
-  let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null;
+  let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null, replyTo = null;
 
   const cfg = () => ({
     url: (localStorage.getItem(LS_URL) || DEFAULT_URL).trim().replace(/\/+$/, ''),
@@ -136,21 +136,50 @@
   const feedSig = list => list.map(m => `${msgId(m)}:${msgReactions(m).length}`).join('|');
 
   function feedHtml(active) {
+    const byId = new Map(messages.map(x => [msgId(x), x]));
     return messages.length ? messages.map(m => {
       const mid = msgId(m), reacts = msgReactions(m);
       const isIg = active && netInfo(active).code === 'IG';
       const hearted = reacts.some(r => /❤|♥|love/i.test(r.reactionKey || r.emoji || ''));
       const reactTags = reacts.map(r => `<span class="bp-react">${esc(r.reactionKey || r.emoji || '♥')}</span>`).join('');
+      const rId = m.replyToMessageID || m.replyTo?.id || m.replyTo?.messageID || '';
+      const rMsg = rId ? byId.get(rId) : null;
+      const rSender = m.replyTo?.senderName || (rMsg ? msgSender(rMsg) : '');
+      const rText = m.replyTo?.text || (rMsg ? msgText(rMsg) : '');
+      const quoteHtml = (rText || rId) ? `<div class="bp-quote"><b>↩ ${esc(rSender || 'Message cité')}</b><span>${esc((rText || '[Message cité]').slice(0, 90))}</span></div>` : '';
       return `
       <div class="bp-msg ${m.isSender ? 'me' : ''}">
         <div class="bp-meta"><b>${esc(msgSender(m))}</b><span>${esc(msgTime(m))}</span></div>
+        ${quoteHtml}
         <div class="bp-txt">${formatMsgHtml(m)}</div>
-        ${(isIg || reactTags) ? `<div class="bp-msg-foot">${reactTags}${isIg && mid ? `<button class="bp-like ${hearted ? 'on' : ''}" data-like="${esc(mid)}" data-hearted="${hearted ? '1' : '0'}" title="J'aime (❤️)">♥</button>` : ''}</div>` : ''}
+        <div class="bp-msg-foot">${reactTags}<span class="bp-foot-sp"></span>${mid ? `<button class="bp-act" data-reply="${esc(mid)}" title="Répondre / Citer">↩</button>` : ''}${isIg && mid ? `<button class="bp-like ${hearted ? 'on' : ''}" data-like="${esc(mid)}" data-hearted="${hearted ? '1' : '0'}" title="J'aime (❤️)">♥</button>` : ''}</div>
       </div>`;
     }).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>';
   }
 
-  function bindLikeButtons(root) {
+  function updateReplyBanner(root) {
+    const box = root.querySelector('#bp-reply-bar');
+    if (!box) return;
+    if (!replyTo) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = `<div class="bp-reply-info"><b>↩ Réponse à ${esc(replyTo.sender)}</b><span>${esc(replyTo.preview)}</span></div><button type="button" class="bp-act" id="bp-reply-cancel" title="Annuler">×</button>`;
+    box.querySelector('#bp-reply-cancel').onclick = () => { replyTo = null; updateReplyBanner(root); };
+  }
+
+  function bindFeedButtons(root) {
+    root.querySelectorAll('[data-reply]').forEach(b => b.onclick = () => {
+      const mid = b.dataset.reply;
+      const m = messages.find(x => msgId(x) === mid);
+      if (!m) return;
+      replyTo = {
+        id: mid,
+        sender: msgSender(m),
+        preview: (msgText(m) || '[Média / Lien]').slice(0, 90)
+      };
+      updateReplyBanner(root);
+      const inp = root.querySelector('#bp-input');
+      if (inp) inp.focus();
+    });
     root.querySelectorAll('[data-like]').forEach(b => b.onclick = async () => {
       const mid = b.dataset.like, already = b.dataset.hearted === '1';
       if (!mid || !activeChatId) return;
@@ -195,7 +224,7 @@
         const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
         const active = chats.find(c => chatId(c) === activeChatId);
         feed.innerHTML = feedHtml(active);
-        bindLikeButtons(root);
+        bindFeedButtons(root);
         if (atBottom) feed.scrollTop = feed.scrollHeight;
       } else {
         drawChat(root);
@@ -264,6 +293,7 @@
         <section class="card bp-thread-card">
           <h2 class="bp-th-head">${active ? (() => { const net = netInfo(active); return `${net.svg} <span style="color:${net.color}">[${net.name}]</span> ${esc(chatName(active))}`; })() : 'Conversation'}</h2>
           <div class="bp-feed" id="bp-feed">${feedHtml(active)}</div>
+          <div id="bp-reply-bar" class="bp-reply-bar" hidden></div>
           <form class="bp-send" id="bp-form">
             <input id="bp-input" class="crt-in" placeholder="Écrire un message..." autocomplete="off" ${active ? '' : 'disabled'}>
             <button type="submit" class="crt-btn" ${active ? '' : 'disabled'}>Envoyer ▶</button>
@@ -283,21 +313,26 @@
     root.querySelector('#bp-search').oninput = e => { searchQ = e.target.value; drawChat(root); root.querySelector('#bp-search').focus(); };
     root.querySelectorAll('[data-cid]').forEach(b => b.onclick = () => {
       activeChatId = b.dataset.cid;
-      messages = []; lastFeedSig = '';
+      messages = []; lastFeedSig = ''; replyTo = null;
       drawChat(root);
       loadMessages(root, false);
     });
-    bindLikeButtons(root);
+    bindFeedButtons(root);
+    updateReplyBanner(root);
     root.querySelector('#bp-form').onsubmit = async e => {
       e.preventDefault();
       const inp = root.querySelector('#bp-input');
       const text = inp.value.trim();
       if (!text || !activeChatId) return;
       inp.value = '';
+      const payload = { text };
+      if (replyTo && replyTo.id) payload.replyToMessageID = replyTo.id;
+      replyTo = null;
+      updateReplyBanner(root);
       try {
         await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages`, {
           method: 'POST',
-          body: JSON.stringify({ text })
+          body: JSON.stringify(payload)
         });
         await loadMessages(root, true);
         const f = root.querySelector('#bp-feed');
