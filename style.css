@@ -303,3 +303,8 @@ main:has(.page-full),main:has(#planning){display:flex;flex-direction:column;over
 .bp-link:hover{color:#fff;text-shadow:var(--glow)}
 .bp-link-btn{display:inline-flex;align-items:center;gap:4px;margin:3px 4px 2px 0;padding:2px 8px;border:1px solid #4de1ff;background:#042029;color:#4de1ff;text-decoration:none;font-size:17px}
 .bp-link-btn:hover{background:#093b4a;border-color:#fff;color:#fff}
+.bp-msg-foot{display:flex;align-items:center;gap:6px;margin-top:5px}
+.bp-react{font-size:15px;padding:0 5px;background:var(--bg2);border:1px solid var(--g4)}
+.bp-like{background:var(--bg2);border:1px solid var(--g4);color:var(--mut);font-size:17px;line-height:1;padding:2px 7px;cursor:pointer;margin-left:auto}
+.bp-like:hover{border-color:#ff5c93;color:#ff5c93}
+.bp-like.on{background:#330f1e;border-color:#ff5c93;color:#ff5c93;box-shadow:0 0 6px rgba(255,92,147,.5)}

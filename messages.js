@@ -71,26 +71,38 @@
     if (u.includes('tiktok.com')) return '▶ TikTok ↗';
     return null;
   };
+  const normUrl = u => String(u || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
+  const msgId = m => m.id || m.messageID || '';
+  const msgReactions = m => Array.isArray(m.reactions) ? m.reactions : [];
   function formatMsgHtml(m) {
     const raw = msgText(m);
     const urlRe = /https?:\/\/[^\s<>"')]+/gi;
     const seen = new Set();
+    let hasIgReel = false;
     let html = esc(raw).replace(urlRe, match => {
       const clean = match.replace(/[.,!?;:]+$/, '');
       const trail = match.slice(clean.length);
-      seen.add(clean);
+      const norm = normUrl(clean);
       const badge = linkBadge(clean);
+      const isReel = badge === '▶ Reel Instagram ↗';
+      if (seen.has(norm) || (isReel && hasIgReel)) return '';
+      seen.add(norm);
+      if (isReel) hasIgReel = true;
       const label = badge || (clean.length > 48 ? clean.slice(0, 45) + '…' : clean);
       return `<a class="bp-link ${badge ? 'bp-link-btn' : ''}" href="${clean}" target="_blank" rel="noopener noreferrer">${label}</a>${trail}`;
-    });
+    }).trim();
     // Liens / médias attachés (ex. Reel ou post partagé via Beeper)
     const atts = Array.isArray(m.attachments) ? m.attachments : [];
     const extra = [];
     for (const a of atts) {
       const u = a?.url || a?.srcURL || a?.href || a?.link || '';
-      if (u && /^https?:\/\//i.test(u) && !seen.has(u)) {
-        seen.add(u);
+      if (u && /^https?:\/\//i.test(u)) {
+        const norm = normUrl(u);
         const badge = linkBadge(u) || `↗ ${a.fileName || a.type || 'Ouvrir le lien'}`;
+        const isReel = badge === '▶ Reel Instagram ↗';
+        if (seen.has(norm) || (isReel && hasIgReel)) continue;
+        seen.add(norm);
+        if (isReel) hasIgReel = true;
         extra.push(`<a class="bp-link bp-link-btn" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(badge)}</a>`);
       } else if (!u && !raw) {
         extra.push(`<span class="lbl" style="font-size:16px">[${esc(a?.type || 'Pièce jointe')}]</span>`);
@@ -196,11 +208,18 @@
         <section class="card bp-thread-card">
           <h2 class="bp-th-head">${active ? (() => { const net = netInfo(active); return `${net.svg} <span style="color:${net.color}">[${net.name}]</span> ${esc(chatName(active))}`; })() : 'Conversation'}</h2>
           <div class="bp-feed" id="bp-feed">
-            ${messages.length ? messages.map(m => `
+            ${messages.length ? messages.map(m => {
+              const mid = msgId(m), reacts = msgReactions(m);
+              const isIg = active && netInfo(active).code === 'IG';
+              const hearted = reacts.some(r => /❤|♥|love/i.test(r.reactionKey || r.emoji || ''));
+              const reactTags = reacts.map(r => `<span class="bp-react">${esc(r.reactionKey || r.emoji || '♥')}</span>`).join('');
+              return `
               <div class="bp-msg ${m.isSender ? 'me' : ''}">
                 <div class="bp-meta"><b>${esc(msgSender(m))}</b><span>${esc(msgTime(m))}</span></div>
                 <div class="bp-txt">${formatMsgHtml(m)}</div>
-              </div>`).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>'}
+                ${(isIg || reactTags) ? `<div class="bp-msg-foot">${reactTags}${isIg && mid ? `<button class="bp-like ${hearted ? 'on' : ''}" data-like="${esc(mid)}" data-hearted="${hearted ? '1' : '0'}" title="J'aime (❤️)">♥</button>` : ''}</div>` : ''}
+              </div>`;
+            }).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>'}
           </div>
           <form class="bp-send" id="bp-form">
             <input id="bp-input" class="crt-in" placeholder="Écrire un message..." autocomplete="off" ${active ? '' : 'disabled'}>
@@ -224,6 +243,27 @@
       messages = [];
       drawChat(root);
       loadMessages(root, false);
+    });
+    root.querySelectorAll('[data-like]').forEach(b => b.onclick = async () => {
+      const mid = b.dataset.like, already = b.dataset.hearted === '1';
+      if (!mid || !activeChatId) return;
+      b.classList.toggle('on', !already);
+      b.dataset.hearted = already ? '0' : '1';
+      try {
+        if (already) {
+          await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages/${encodeURIComponent(mid)}/reactions/${encodeURIComponent('❤️')}`, { method: 'DELETE' });
+        } else {
+          await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages/${encodeURIComponent(mid)}/reactions`, {
+            method: 'POST',
+            body: JSON.stringify({ reactionKey: '❤️' })
+          });
+        }
+        setTimeout(() => loadMessages(root, true), 400);
+      } catch (err) {
+        b.classList.toggle('on', already);
+        statusMsg = `[RÉACTION ÉCHOUÉE : ${err.message}]`;
+        drawChat(root);
+      }
     });
     root.querySelector('#bp-form').onsubmit = async e => {
       e.preventDefault();
