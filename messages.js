@@ -28,15 +28,36 @@
   const normChats = res => Array.isArray(res) ? res : (res?.items || res?.chats || res?.data || []);
   const normMsgs = res => Array.isArray(res) ? res : (res?.items || res?.messages || res?.data || []);
 
-  const netLabel = c => {
+  const netInfo = c => {
     const raw = String(c.network || c.accountID || c.service || c.id || '').toLowerCase();
-    if (raw.includes('whatsapp')) return 'WA';
-    if (raw.includes('insta')) return 'IG';
-    if (raw.includes('sms') || raw.includes('google') || raw.includes('android')) return 'SMS';
-    if (raw.includes('discord')) return 'DC';
-    if (raw.includes('telegram')) return 'TG';
-    if (raw.includes('messenger') || raw.includes('meta')) return 'MSG';
-    return 'CHAT';
+    if (raw.includes('whatsapp')) return {
+      code: 'WA', name: 'WhatsApp', color: '#25d366',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#25d366" d="M4 1h8v1h2v2h1v6h-1v2h-2v1H6l-4 2 1-4V4h1V2h2V1zm1 4v2h1v2h2v1h2v-2H9V7H7V5H5z"/></svg>'
+    };
+    if (raw.includes('insta')) return {
+      code: 'IG', name: 'Instagram', color: '#ff5c93',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#ff5c93" d="M3 1h10v2h2v10h-2v2H3v-2H1V3h2V1zm0 2v10h10V3H3zm8 1h1v1h-1V4zM6 5h4v1h1v4h-1v1H6v-1H5V6h1V5zm1 2v2h2V7H7z"/></svg>'
+    };
+    if (raw.includes('sms') || raw.includes('google') || raw.includes('android') || raw.includes('imessage')) return {
+      code: 'SMS', name: 'SMS', color: '#4da6ff',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#4da6ff" d="M2 2h12v9H7l-3 3v-3H2V2zm2 3v1h8V5H4zm0 2v1h5V7H4z"/></svg>'
+    };
+    if (raw.includes('discord')) return {
+      code: 'DC', name: 'Discord', color: '#7c8cff',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#7c8cff" d="M3 3h10v1h2v8h-3l-1-1H5l-1 1H1V4h2V3zm2 3v2h2V6H5zm4 0v2h2V6H9z"/></svg>'
+    };
+    if (raw.includes('telegram')) return {
+      code: 'TG', name: 'Telegram', color: '#29b6f6',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#29b6f6" d="M14 2v12l-4-3-2 2V9L2 7l12-5z"/></svg>'
+    };
+    if (raw.includes('messenger') || raw.includes('meta')) return {
+      code: 'MSG', name: 'Messenger', color: '#3b9eff',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#3b9eff" d="M3 2h10v2h2v6h-2v2H7l-3 2v-2H1V4h2V2zm2 5h2l1-2 1 3 2-1-2 3-1-2-3 1 1-2z"/></svg>'
+    };
+    return {
+      code: 'CHAT', name: 'Chat', color: '#3df08a',
+      svg: '<svg class="net-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#3df08a" d="M2 2h12v9H7l-3 3v-3H2V2z"/></svg>'
+    };
   };
   const chatName = c => c.title || c.name || c.displayName || c.participants?.items?.[0]?.fullName || c.id || 'Discussion';
   const chatId = c => c.id || c.chatID || '';
@@ -125,10 +146,10 @@
           <input id="bp-search" value="${esc(searchQ)}" placeholder="Filtrer..." class="crt-in" style="margin-bottom:8px">
           <div class="bp-list">
             ${filtered.length ? filtered.map(c => {
-              const id = chatId(c), unread = Number(c.unreadCount || 0);
-              return `<button class="bp-chat ${id === activeChatId ? 'active' : ''}" data-cid="${esc(id)}">
-                <span class="bp-net">${netLabel(c)}</span>
-                <span class="bp-cname"><b>${esc(chatName(c))}</b><small>${esc(c.preview?.text || '')}</small></span>
+              const id = chatId(c), unread = Number(c.unreadCount || 0), net = netInfo(c);
+              return `<button class="bp-chat ${id === activeChatId ? 'active' : ''}" data-cid="${esc(id)}" title="${esc(net.name)}">
+                <span class="bp-net-ico" style="border-color:${net.color}">${net.svg}</span>
+                <span class="bp-cname"><b>${esc(chatName(c))}</b><small><span style="color:${net.color}">${net.name}</span>${c.preview?.text ? ' · ' + esc(c.preview.text) : ''}</small></span>
                 ${unread > 0 ? `<span class="bp-unread">${unread}</span>` : ''}
               </button>`;
             }).join('') : `<div class="lbl" style="font-size:16px">${token ? 'Aucune discussion chargée.' : 'Connecte ton Access Token Beeper ci-dessus.'}</div>`}
@@ -136,7 +157,7 @@
         </aside>
 
         <section class="card bp-thread-card">
-          <h2>${active ? `[${netLabel(active)}] ${esc(chatName(active))}` : 'Conversation'}</h2>
+          <h2 class="bp-th-head">${active ? (() => { const net = netInfo(active); return `${net.svg} <span style="color:${net.color}">[${net.name}]</span> ${esc(chatName(active))}`; })() : 'Conversation'}</h2>
           <div class="bp-feed" id="bp-feed">
             ${messages.length ? messages.map(m => `
               <div class="bp-msg ${m.isSender ? 'me' : ''}">
