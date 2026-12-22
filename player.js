@@ -9,6 +9,8 @@
   const DB_NAME = 'cortex-audio-db', STORE = 'tracks';
   const LS_LOCAL = 'cortex.localListens', LS_TOKEN = 'cortex.lbToken', LS_VIZ = 'cortex.vizMode', LS_VOL = 'cortex.playerVol';
   const LS_SB_URL = 'cortex.sbUrl', LS_SB_KEY = 'cortex.sbKey', LS_SB_BUCKET = 'cortex.sbBucket';
+  const LS_R2_URL = 'cortex.r2Url', LS_R2_KEY = 'cortex.r2Key';
+  const DEFAULT_R2_URL = 'https://cortex-audio.cortex-0tonokoji.workers.dev';
 
   // --- IndexedDB ---
   function openDB() {
@@ -160,27 +162,45 @@
     ...extra
   });
 
+  // --- Config Cloudflare R2 (10 Go gratuits, sans limite 50 Mo) ---
+  function r2Cfg() {
+    const url = (localStorage.getItem(LS_R2_URL) || DEFAULT_R2_URL).trim().replace(/\/+$/, '');
+    const key = (localStorage.getItem(LS_R2_KEY) || '').trim();
+    return url && key ? { url, key } : null;
+  }
+
   async function sbUploadTrack(track) {
     const cfg = sbCfg();
     if (!cfg) throw new Error('Supabase non configuré.');
+    const r2 = r2Cfg();
     let audioUrl = track.url || '';
     if (track.type === 'local' && track.blob) {
       const ext = (track.blob.name || '.mp3').match(/\.[^.]+$/)?.[0] || '.mp3';
       const path = `${encodeURIComponent(track.id)}${ext}`;
-      const up = await fetch(`${cfg.url}/storage/v1/object/${cfg.bucket}/${path}`, {
-        method: 'POST',
-        headers: sbHeaders(cfg, { 'Content-Type': track.blob.type || 'audio/mpeg', 'x-upsert': 'true' }),
-        body: track.blob
-      });
-      if (!up.ok) {
-        let detail = '';
-        try { const j = await up.json(); detail = j.message || j.error || ''; } catch {}
-        if (track.blob.size > 50 * 1024 * 1024 || /exceeded|large|EntityTooLarge/i.test(detail)) {
-          throw new Error(`"${track.title}" trop lourd (${fmtBytes(track.blob.size)}, max 50 Mo sur Supabase gratuit)`);
+      if (r2) {
+        const up = await fetch(`${r2.url}/${path}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': track.blob.type || 'audio/mpeg', 'X-Cortex-Key': r2.key },
+          body: track.blob
+        });
+        if (!up.ok) throw new Error(`Upload R2 "${track.title}" refusé (${up.status})`);
+        audioUrl = `${r2.url}/${path}`;
+      } else {
+        const up = await fetch(`${cfg.url}/storage/v1/object/${cfg.bucket}/${path}`, {
+          method: 'POST',
+          headers: sbHeaders(cfg, { 'Content-Type': track.blob.type || 'audio/mpeg', 'x-upsert': 'true' }),
+          body: track.blob
+        });
+        if (!up.ok) {
+          let detail = '';
+          try { const j = await up.json(); detail = j.message || j.error || ''; } catch {}
+          if (track.blob.size > 50 * 1024 * 1024 || /exceeded|large|EntityTooLarge/i.test(detail)) {
+            throw new Error(`"${track.title}" trop lourd (${fmtBytes(track.blob.size)}, configure la clé R2 pour lever la limite 50 Mo)`);
+          }
+          throw new Error(`Upload "${track.title}" refusé (${up.status}${detail ? ' : ' + detail : ''})`);
         }
-        throw new Error(`Upload "${track.title}" refusé (${up.status}${detail ? ' : ' + detail : ''})`);
+        audioUrl = `${cfg.url}/storage/v1/object/public/${cfg.bucket}/${path}`;
       }
-      audioUrl = `${cfg.url}/storage/v1/object/public/${cfg.bucket}/${path}`;
     }
     const row = {
       id: track.id,
@@ -205,10 +225,12 @@
     if (!cfg) throw new Error('Configure d\'abord URL + clé anon Supabase.');
     let uploaded = 0, pulled = 0;
     const skipped = [];
-    // 1. Pousser les pistes locales non synchronisées
+    // 1. Pousser les pistes locales non synchronisées (ou encore sur Supabase quand R2 est actif)
+    const r2 = r2Cfg();
     const localList = await dbAll();
     for (const t of localList) {
-      if (!t.synced) {
+      const needsR2Migration = r2 && t.remoteUrl && t.remoteUrl.includes('supabase.co') && t.type === 'local' && t.blob;
+      if (!t.synced || needsR2Migration) {
         try {
           const audioUrl = await sbUploadTrack(t);
           t.synced = true;
@@ -261,20 +283,34 @@
   }
 
   async function sbGetUsage() {
+    const r2Url = (localStorage.getItem(LS_R2_URL) || DEFAULT_R2_URL).trim().replace(/\/+$/, '');
+    if (r2Cfg() || r2Url) {
+      try {
+        const r = await fetch(`${r2Url}/__stats`);
+        if (r.ok) {
+          const j = await r.json();
+          if (typeof j.bytes === 'number') return { bytes: j.bytes, count: j.count || 0, limit: j.limit || 10 * 1024 * 1024 * 1024, label: '10 Go (R2)' };
+        }
+      } catch {}
+    }
     const cfg = sbCfg();
     if (!cfg) return null;
     try {
       const files = await sbListFiles(cfg);
       if (!files) return null;
       const bytes = files.reduce((a, f) => a + (Number(f?.metadata?.size) || 0), 0);
-      return { bytes, count: files.length, limit: 1024 * 1024 * 1024 };
+      return { bytes, count: files.length, limit: 1024 * 1024 * 1024, label: '1 Go (Supabase)' };
     } catch { return null; }
   }
 
   async function sbClearAll() {
+    const r2 = r2Cfg();
+    if (r2) {
+      await fetch(`${r2.url}/__clear`, { method: 'POST', headers: { 'X-Cortex-Key': r2.key } });
+    }
     const cfg = sbCfg();
     if (!cfg) return;
-    // Supprimer les fichiers du bucket
+    // Supprimer aussi les éventuels fichiers restants sur le bucket Supabase
     const files = await sbListFiles(cfg);
     if (files && files.length) {
       const prefixes = files.map(f => f.name).filter(Boolean);
@@ -537,6 +573,7 @@
     const tr = tracks[currentIdx], playing = !audio.paused && !audio.ended;
     const savedToken = localStorage.getItem(LS_TOKEN) || '';
     const sbUrl = localStorage.getItem(LS_SB_URL) || 'https://xmwmumbvatjxmxwzflxj.supabase.co', sbKey = localStorage.getItem(LS_SB_KEY) || '', sbBucket = localStorage.getItem(LS_SB_BUCKET) || 'cortex-audio';
+    const r2Url = localStorage.getItem(LS_R2_URL) || DEFAULT_R2_URL, r2Key = localStorage.getItem(LS_R2_KEY) || '';
     const localCount = getLocalListens().length;
 
     root.innerHTML = `
@@ -602,8 +639,10 @@
 
         <section class="card">
           <h2>Bibliothèque partagée (PC ↔ Mobile)</h2>
-          <div class="lbl" style="font-size:16px;margin-bottom:8px">Branche un projet <b>Supabase</b> gratuit (1 Go de stockage audio) pour partager automatiquement pistes, MP3 et pochettes entre PC et téléphone. Clés stockées uniquement sur cet appareil.</div>
+          <div class="lbl" style="font-size:16px;margin-bottom:8px">Audio sur <b>Cloudflare R2 (10 Go gratuits, sans limite 50 Mo)</b> + liste sur <b>Supabase</b>. Clés stockées uniquement sur cet appareil.</div>
           <div style="display:flex;flex-direction:column;gap:6px">
+            <input id="r2-url" value="${esc(r2Url)}" placeholder="URL Worker Cloudflare R2" class="crt-in">
+            <input id="r2-key" type="password" value="${esc(r2Key)}" placeholder="Clé d'upload R2 (X-Cortex-Key)" class="crt-in">
             <input id="sb-url" value="${esc(sbUrl)}" placeholder="https://xxxx.supabase.co" class="crt-in">
             <input id="sb-key" type="password" value="${esc(sbKey)}" placeholder="Clé publishable / anon Supabase" class="crt-in">
             <div style="display:flex;gap:8px">
@@ -652,19 +691,18 @@ alter table cortex_tracks disable row level security;
     canvasEl = root.querySelector('#pl-viz');
     startVizLoop();
 
-    // Rafraîchit l'indicateur d'usage Supabase (sur 1 Go)
+    // Rafraîchit l'indicateur d'usage cloud (R2 10 Go ou Supabase 1 Go)
     const renderUsage = () => {
       const box = root.querySelector('#sb-usage');
       if (!box) return;
-      if (!sbCfg()) { box.innerHTML = ''; return; }
       if (!sbUsage) { box.innerHTML = '<div class="lbl" style="font-size:15px">Stockage cloud : lecture...</div>'; return; }
       const pct = Math.min(100, (sbUsage.bytes / sbUsage.limit) * 100);
       box.innerHTML = `
-        <div class="sb-usage-head"><span>Stockage cloud (${sbUsage.count} fichier${sbUsage.count > 1 ? 's' : ''})</span><span>${fmtBytes(sbUsage.bytes)} / 1 Go (${pct.toFixed(pct < 1 ? 2 : 1)} %)</span></div>
+        <div class="sb-usage-head"><span>Stockage cloud (${sbUsage.count} fichier${sbUsage.count > 1 ? 's' : ''})</span><span>${fmtBytes(sbUsage.bytes)} / ${sbUsage.label || '10 Go (R2)'} (${pct.toFixed(pct < 1 ? 2 : 1)} %)</span></div>
         <div class="sb-usage-bar"><i style="width:${Math.max(pct, sbUsage.bytes > 0 ? 1 : 0)}%"></i></div>`;
     };
     renderUsage();
-    if (sbCfg()) sbGetUsage().then(u => { sbUsage = u; renderUsage(); });
+    sbGetUsage().then(u => { sbUsage = u; renderUsage(); });
 
     root.querySelector('#pl-cov-color').onchange = e => {
       const on = e.target.checked;
@@ -712,17 +750,21 @@ alter table cortex_tracks disable row level security;
         renderPlayer(root);
       } catch {}
     };
-    root.querySelector('#sb-save').onclick = () => {
+    const saveCloudInputs = () => {
+      localStorage.setItem(LS_R2_URL, root.querySelector('#r2-url').value.trim() || DEFAULT_R2_URL);
+      localStorage.setItem(LS_R2_KEY, root.querySelector('#r2-key').value.trim());
       localStorage.setItem(LS_SB_URL, root.querySelector('#sb-url').value.trim());
       localStorage.setItem(LS_SB_KEY, root.querySelector('#sb-key').value.trim());
       localStorage.setItem(LS_SB_BUCKET, root.querySelector('#sb-bucket').value.trim() || 'cortex-audio');
+    };
+    root.querySelector('#sb-save').onclick = () => {
+      saveCloudInputs();
       syncStatus = '[CONFIGURATION SAUVEGARDÉE]';
       root.querySelector('#sb-msg').textContent = syncStatus;
+      sbGetUsage().then(u => { sbUsage = u; renderUsage(); });
     };
     root.querySelector('#sb-sync').onclick = async () => {
-      localStorage.setItem(LS_SB_URL, root.querySelector('#sb-url').value.trim());
-      localStorage.setItem(LS_SB_KEY, root.querySelector('#sb-key').value.trim());
-      localStorage.setItem(LS_SB_BUCKET, root.querySelector('#sb-bucket').value.trim() || 'cortex-audio');
+      saveCloudInputs();
       root.querySelector('#sb-msg').textContent = '[SYNCHRONISATION EN COURS...]';
       try {
         const res = await sbSyncAll();
