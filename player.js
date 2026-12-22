@@ -153,7 +153,11 @@
     const bucket = (localStorage.getItem(LS_SB_BUCKET) || 'cortex-audio').trim();
     return url && key ? { url, key, bucket } : null;
   }
-  const sbHeaders = (cfg, extra = {}) => ({ apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, ...extra });
+  const sbHeaders = (cfg, extra = {}) => ({
+    apikey: cfg.key,
+    ...(cfg.key.startsWith('eyJ') ? { Authorization: `Bearer ${cfg.key}` } : {}),
+    ...extra
+  });
 
   async function sbUploadTrack(track) {
     const cfg = sbCfg();
@@ -469,7 +473,7 @@
     await loadTracks();
     const tr = tracks[currentIdx], playing = !audio.paused && !audio.ended;
     const savedToken = localStorage.getItem(LS_TOKEN) || '';
-    const sbUrl = localStorage.getItem(LS_SB_URL) || '', sbKey = localStorage.getItem(LS_SB_KEY) || '', sbBucket = localStorage.getItem(LS_SB_BUCKET) || 'cortex-audio';
+    const sbUrl = localStorage.getItem(LS_SB_URL) || 'https://xmwmumbvatjxmxwzflxj.supabase.co', sbKey = localStorage.getItem(LS_SB_KEY) || '', sbBucket = localStorage.getItem(LS_SB_BUCKET) || 'cortex-audio';
     const localCount = getLocalListens().length;
 
     root.innerHTML = `
@@ -538,7 +542,7 @@
           <div class="lbl" style="font-size:16px;margin-bottom:8px">Branche un projet <b>Supabase</b> gratuit (1 Go de stockage audio) pour partager automatiquement pistes, MP3 et pochettes entre PC et téléphone. Clés stockées uniquement sur cet appareil.</div>
           <div style="display:flex;flex-direction:column;gap:6px">
             <input id="sb-url" value="${esc(sbUrl)}" placeholder="https://xxxx.supabase.co" class="crt-in">
-            <input id="sb-key" type="password" value="${esc(sbKey)}" placeholder="Clé anon public Supabase" class="crt-in">
+            <input id="sb-key" type="password" value="${esc(sbKey)}" placeholder="Clé publishable / anon Supabase" class="crt-in">
             <div style="display:flex;gap:8px">
               <input id="sb-bucket" value="${esc(sbBucket)}" placeholder="Bucket (ex: cortex-audio)" class="crt-in" style="flex:1">
               <button class="crt-btn" id="sb-save">Sauver</button>
