@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <div class="screen">
@@ -28,6 +28,7 @@
       <button data-view="music"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M6 2h8v2h-1v7h-3V9h2V5H7v7H4v-2h2V2z"/></svg><b>Musique</b></button>
       <button data-view="player"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M4 2h2l8 6-8 6H4V2zm2 3v6l4-3-4-3z"/></svg><b>Lecteur</b></button>
       <button data-view="compta"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M3 2h10v2H3V2zM2 4h12v9H2V4zm2 2v5h8V6H4zm2 1h4v1H6V7zm0 2h2v1H6V9z"/></svg><b>Compta</b></button>
+      <button data-view="chat"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M2 2h12v9H7l-3 3v-3H2V2zm2 2v5h8V4H4zm1 2h6v1H5V6z"/></svg><b>Chat</b></button>
     </nav>
     <main id="app"></main>
   </div>
@@ -38,8 +39,9 @@
 <script src="player.js"></script>
 <script src="compta.js"></script>
 <script src="planning.js?v=22"></script>
+<script src="messages.js?v=22"></script>
 <script src="music.js"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 <script>if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>

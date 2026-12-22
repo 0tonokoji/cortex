@@ -1,7 +1,7 @@
 // Copie les fichiers de l'application web dans www/ (dossier publié ou embarqué dans l'APK).
 const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..'), out = path.join(root, 'www');
-const files = ['index.html', 'style.css', 'lock.js', 'app.js', 'player.js', 'compta.js', 'planning.js', 'music.js', 'data.js', 'manifest.json', 'sw.js', 'icons'];
+const files = ['index.html', 'style.css', 'lock.js', 'app.js', 'player.js', 'compta.js', 'planning.js', 'messages.js', 'music.js', 'data.js', 'manifest.json', 'sw.js', 'icons'];
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 for (const f of files) fs.cpSync(path.join(root, f), path.join(out, f), { recursive: true });

@@ -8,6 +8,7 @@ const views = {
   player: () => '<div id="player"></div>',
   compta: () => '<div id="compta"></div>',
   planning: () => '<div id="planning"></div>',
+  chat: () => '<div id="chat"></div>',
   home: () => `
     <h1>Bonjour</h1><p class="sub">Ton second cerveau · mis à jour le ${fmtDate(D.generatedAt)}</p>
     <div class="grid">
@@ -15,6 +16,7 @@ const views = {
       <div class="card link" data-go="planning"><div class="lbl">Planning</div><div class="big">CAL</div><div class="lbl">Ouvrir le calendrier</div></div>
       <div class="card link" data-go="compta"><div class="lbl">Compta</div><div class="big">+100€</div><div class="lbl">Objectif janvier 2027</div></div>
       <div class="card link" data-go="player"><div class="lbl">Lecteur</div><div class="big">AUDIO</div><div class="lbl">317 pistes cloud</div></div>
+      <div class="card link" data-go="chat"><div class="lbl">Messagerie</div><div class="big">BEEPER</div><div class="lbl">WhatsApp · Insta · SMS</div></div>
     </div>
     <h2>Conseils de Cørtex</h2>${MP.conseils.map(c => `<div class="advice">${c}</div>`).join('')}
     <h2 style="margin-top:20px">Prochains modules</h2>
@@ -51,6 +53,7 @@ function show(v) {
   if (v === 'player') renderPlayer(document.getElementById('player'));
   if (v === 'compta') renderCompta(document.getElementById('compta'));
   if (v === 'planning') renderPlanning(document.getElementById('planning'));
+  if (v === 'chat') renderChat(document.getElementById('chat'));
   app.scrollTop = 0;
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.view));

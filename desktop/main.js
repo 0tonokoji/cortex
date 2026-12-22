@@ -41,13 +41,19 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.loadURL(APP_URL);
 
-  // Ouvrir les liens externes dans le navigateur par défaut
+  // Ouvrir les liens externes et protocoles (beeper://) dans le système / navigateur par défaut
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith('https://0tonokoji.github.io/cortex')) {
       shell.openExternal(url);
       return { action: 'deny' };
     }
     return { action: 'allow' };
+  });
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('https://0tonokoji.github.io/cortex')) {
+      e.preventDefault();
+      shell.openExternal(url);
+    }
   });
 
   // Fallback simple si hors ligne
