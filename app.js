@@ -45,7 +45,7 @@ const views = {
 
 function show(v) {
   app.innerHTML = views[v]();
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === (v)));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'mp' ? 'gamedev' : v)));
   app.querySelectorAll('[data-go]').forEach(e => e.onclick = () => show(e.dataset.go));
   if (v === 'music') renderMusic(document.getElementById('music'));
   if (v === 'player') renderPlayer(document.getElementById('player'));
