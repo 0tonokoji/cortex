@@ -372,6 +372,57 @@
     } catch { return false; }
   }
 
+  // --- Sync des écoutes dans Supabase (PC ↔ Mobile sans token ListenBrainz) ---
+  async function sbSaveListen(entry) {
+    const cfg = sbCfg();
+    if (!cfg) return false;
+    const id = `ls-${entry.t}-${(entry.title || '').slice(0, 12).replace(/[^a-z0-9]/gi, '')}`;
+    try {
+      const r = await fetch(`${cfg.url}/rest/v1/cortex_listens`, {
+        method: 'POST',
+        headers: sbHeaders(cfg, { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' }),
+        body: JSON.stringify({
+          id,
+          listened_at: entry.t,
+          artist: entry.artist || 'Local',
+          title: entry.title || 'Sans titre',
+          album: entry.album || 'Cørtex Player',
+          cover: (entry.cover && entry.cover.startsWith('http')) ? entry.cover : '',
+          dur: Math.round(entry.dur || 0),
+          source: entry.source || 'player'
+        })
+      });
+      return r.ok;
+    } catch { return false; }
+  }
+
+  async function fetchCloudListens() {
+    const cfg = sbCfg();
+    if (!cfg) return [];
+    // Pousse en tâche de fond les éventuelles écoutes locales pas encore envoyées
+    const local = getLocalListens();
+    try {
+      const r = await fetch(`${cfg.url}/rest/v1/cortex_listens?select=*&order=listened_at.desc&limit=1000`, {
+        headers: sbHeaders(cfg)
+      });
+      if (!r.ok) return [];
+      const rows = await r.json();
+      const cloudTs = new Set(rows.map(x => Number(x.listened_at)));
+      const missing = local.filter(l => l && l.t && !cloudTs.has(Number(l.t)));
+      for (const m of missing) sbSaveListen(m);
+      return rows.map(row => ({
+        t: Number(row.listened_at),
+        artist: row.artist,
+        title: row.title,
+        album: row.album || 'Cørtex Player',
+        cover: row.cover || '',
+        dur: Number(row.dur) || 0,
+        source: row.source || 'player'
+      }));
+    } catch { return []; }
+  }
+  window.fetchCortexCloudListens = fetchCloudListens;
+
   async function recordScrobble(track) {
     scrobbledCurrent = true;
     const entry = {
@@ -386,8 +437,10 @@
     const list = getLocalListens();
     list.unshift(entry);
     localStorage.setItem(LS_LOCAL, JSON.stringify(list.slice(0, 1000)));
-    const sentLB = await postLB('single', track);
-    scrobbleMsg = sentLB ? '[SCROBBLÉ : LOCAL + LISTENBRAINZ]' : '[SCROBBLÉ : TRACKER LOCAL]';
+    const [sentCloud, sentLB] = await Promise.all([sbSaveListen(entry), postLB('single', track)]);
+    scrobbleMsg = sentLB
+      ? '[SCROBBLÉ : CLOUD + LISTENBRAINZ]'
+      : sentCloud ? '[SCROBBLÉ : SYNC PC ↔ MOBILE]' : '[SCROBBLÉ : TRACKER LOCAL]';
     updateUIState();
   }
 
