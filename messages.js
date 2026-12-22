@@ -1,126 +1,197 @@
-// Hub Messagerie unifiée (Beeper) : lancement direct beeper:// sur PC & mobile + checklist des réseaux connectés (sync Supabase).
+// Client Beeper intégré en DA terminal CRT via la Beeper Desktop API locale (http://localhost:23373/v1).
+// Sur PC (Beeper Desktop ouvert + API activée) : liste des discussions, lecture et envoi directement dans Cørtex.
+// Sur mobile : accès direct via beeper:// (l'API locale tourne sur le PC).
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const LS_SB_URL = 'cortex.sbUrl', LS_SB_KEY = 'cortex.sbKey', LS_CHAT = 'cortex.chatSetup';
+  const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken';
+  const DEFAULT_URL = 'http://localhost:23373';
 
-  function sbCfg() {
-    const url = (localStorage.getItem(LS_SB_URL) || 'https://xmwmumbvatjxmxwzflxj.supabase.co').trim().replace(/\/+$/, '');
-    const key = (localStorage.getItem(LS_SB_KEY) || '').trim();
-    return url && key && (key.startsWith('sb_publishable_') || key.startsWith('eyJ')) ? { url, key } : null;
-  }
-  const sbHeaders = (cfg, extra = {}) => ({
-    apikey: cfg.key,
-    ...(cfg.key.startsWith('eyJ') ? { Authorization: `Bearer ${cfg.key}` } : {}),
-    ...extra
+  let chats = [], activeChatId = '', messages = [], searchQ = '', statusMsg = '', pollTimer = null;
+
+  const cfg = () => ({
+    url: (localStorage.getItem(LS_URL) || DEFAULT_URL).trim().replace(/\/+$/, ''),
+    token: (localStorage.getItem(LS_TOK) || '').trim()
   });
 
-  async function cloudGet(key) {
-    const cfg = sbCfg(); if (!cfg) return null;
+  async function bpFetch(path, opts = {}) {
+    const { url, token } = cfg();
+    if (!token) throw new Error('Token Beeper non renseigné.');
+    const r = await fetch(`${url}${path}`, {
+      ...opts,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opts.headers || {}) }
+    });
+    if (r.status === 401 || r.status === 403) throw new Error('Token Beeper refusé (401).');
+    if (!r.ok) throw new Error(`Erreur Beeper API (${r.status}).`);
+    return r.json();
+  }
+
+  const normChats = res => Array.isArray(res) ? res : (res?.items || res?.chats || res?.data || []);
+  const normMsgs = res => Array.isArray(res) ? res : (res?.items || res?.messages || res?.data || []);
+
+  const netLabel = c => {
+    const raw = String(c.network || c.accountID || c.service || c.id || '').toLowerCase();
+    if (raw.includes('whatsapp')) return 'WA';
+    if (raw.includes('insta')) return 'IG';
+    if (raw.includes('sms') || raw.includes('google') || raw.includes('android')) return 'SMS';
+    if (raw.includes('discord')) return 'DC';
+    if (raw.includes('telegram')) return 'TG';
+    if (raw.includes('messenger') || raw.includes('meta')) return 'MSG';
+    return 'CHAT';
+  };
+  const chatName = c => c.title || c.name || c.displayName || c.participants?.items?.[0]?.fullName || c.id || 'Discussion';
+  const chatId = c => c.id || c.chatID || '';
+  const msgText = m => m.text || m.body || (m.attachments?.length ? '[Pièce jointe]' : '');
+  const msgSender = m => m.isSender ? 'Moi' : (m.senderName || m.sender?.fullName || m.senderID || 'Contact');
+  const msgTime = m => {
+    const raw = m.timestamp || m.createdAt || m.date;
+    if (!raw) return '';
+    const d = new Date(typeof raw === 'number' && raw < 1e12 ? raw * 1000 : raw);
+    return isNaN(d) ? '' : d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  async function loadChats(root) {
     try {
-      const r = await fetch(`${cfg.url}/rest/v1/cortex_settings?key=eq.${encodeURIComponent(key)}&select=value`, { headers: sbHeaders(cfg) });
-      if (!r.ok) return null;
-      const rows = await r.json();
-      return rows && rows[0] ? rows[0].value : null;
-    } catch { return null; }
-  }
-  async function cloudSet(key, value) {
-    const cfg = sbCfg(); if (!cfg) return false;
-    try {
-      const r = await fetch(`${cfg.url}/rest/v1/cortex_settings`, {
-        method: 'POST',
-        headers: sbHeaders(cfg, { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' }),
-        body: JSON.stringify({ key, value, updated_at: Date.now() })
-      });
-      return r.ok;
-    } catch { return false; }
-  }
-
-  const NETWORKS = [
-    { id: 'whatsapp', name: 'WhatsApp', url: 'https://web.whatsapp.com/', desc: 'Discussions & groupes WhatsApp' },
-    { id: 'instagram', name: 'Instagram DM', url: 'https://www.instagram.com/direct/inbox/', desc: 'Messages privés Instagram' },
-    { id: 'sms', name: 'SMS / Google Messages', url: 'https://messages.google.com/web/', desc: 'SMS & RCS du téléphone' },
-    { id: 'discord', name: 'Discord', url: 'https://discord.com/app', desc: 'Serveurs & DM Discord (optionnel)' }
-  ];
-
-  function readLocal() {
-    try { const d = JSON.parse(localStorage.getItem(LS_CHAT) || 'null'); if (d && typeof d === 'object') return d; } catch {}
-    return {};
-  }
-  let state = readLocal();
-  let isSynced = false;
-
-  async function syncFromCloud(root) {
-    const raw = await cloudGet('chat_setup');
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          state = parsed; isSynced = true;
-          localStorage.setItem(LS_CHAT, JSON.stringify(parsed));
-          if (root && root.isConnected) drawChat(root);
-        }
-      } catch {}
+      const res = await bpFetch('/v1/chats');
+      chats = normChats(res);
+      statusMsg = '';
+      if (!activeChatId && chats.length) activeChatId = chatId(chats[0]);
+      if (activeChatId) await loadMessages(root, false);
+      else if (root && root.isConnected) drawChat(root);
+    } catch (e) {
+      statusMsg = `[${e.message}]`;
+      if (root && root.isConnected) drawChat(root);
     }
   }
 
-  async function saveState() {
-    localStorage.setItem(LS_CHAT, JSON.stringify(state));
-    const ok = await cloudSet('chat_setup', JSON.stringify(state));
-    if (ok) isSynced = true;
+  async function loadMessages(root, silent = true) {
+    if (!activeChatId) return;
+    try {
+      const res = await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages`);
+      messages = normMsgs(res).slice().reverse();
+      if (!silent) statusMsg = '';
+    } catch (e) {
+      if (!silent) statusMsg = `[${e.message}]`;
+    }
+    if (root && root.isConnected) {
+      drawChat(root);
+      const feed = root.querySelector('#bp-feed');
+      if (feed) feed.scrollTop = feed.scrollHeight;
+    }
+  }
+
+  function startPolling(root) {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(() => {
+      if (!root || !root.isConnected) { clearInterval(pollTimer); pollTimer = null; return; }
+      if (cfg().token && activeChatId) loadMessages(root, true);
+    }, 5000);
   }
 
   function drawChat(root) {
-    const linked = NETWORKS.filter(n => state[n.id]).length;
+    const { url, token } = cfg();
+    const filtered = chats.filter(c => !searchQ || chatName(c).toLowerCase().includes(searchQ.toLowerCase()));
+    const active = chats.find(c => chatId(c) === activeChatId);
+
     root.innerHTML = `
-      <h1>Messagerie</h1>
-      <p class="sub">Boîte de réception unifiée via Beeper (WhatsApp, Instagram, SMS) · ${isSynced ? '<span class="badge reel">sync cloud</span>' : '<span class="badge demo">local</span>'}</p>
-
-      <section class="card" style="margin-bottom:14px">
-        <h2>Lancer Beeper</h2>
-        <div class="chat-hero">
-          <div>
-            <div class="big">${linked}<small> / ${NETWORKS.length} réseaux liés</small></div>
-            <div class="lbl" style="font-size:17px;margin-top:4px">Ouvre ta boîte de réception unifiée sur PC ou téléphone.</div>
-          </div>
-          <div class="chat-actions">
-            <a class="crt-btn chat-main-btn" href="beeper://">▶ Ouvrir Beeper</a>
-            <a class="crt-btn" href="https://www.beeper.com/download" target="_blank" rel="noopener">↓ Télécharger Beeper</a>
-          </div>
+      <div class="pl-head-row">
+        <div>
+          <h1>Messagerie · Beeper</h1>
+          <p class="sub" style="margin-bottom:6px">WhatsApp · Instagram · SMS en direct dans Cørtex ${token && !statusMsg ? '<span class="badge reel">connecté</span>' : '<span class="badge demo">config</span>'}</p>
         </div>
-      </section>
+        <div class="chat-actions">
+          ${token ? '<button class="crt-btn" id="bp-refresh">↻ Rafraîchir</button>' : ''}
+          <a class="crt-btn" href="beeper://">↗ App Beeper</a>
+        </div>
+      </div>
 
-      <div class="grid">
-        <section class="card">
-          <h2>Réseaux connectés dans Beeper</h2>
-          ${NETWORKS.map(n => `
-            <div class="row" style="align-items:center">
-              <label class="crt-check" style="margin:0;flex:1">
-                <input type="checkbox" data-net="${n.id}" ${state[n.id] ? 'checked' : ''}>
-                <span><b>${esc(n.name)}</b><br><small class="lbl" style="font-size:15px">${esc(n.desc)}</small></span>
-              </label>
-              <a class="crt-btn" href="${n.url}" target="_blank" rel="noopener" style="font-size:15px;padding:3px 8px">Web ↗</a>
-            </div>`).join('')}
-        </section>
+      ${statusMsg ? `<div class="advice" style="border-left-color:#ff8a80">${esc(statusMsg)}</div>` : ''}
 
-        <section class="card">
-          <h2>Mise en place rapide (3 min)</h2>
-          <div class="advice">1. Installe <b>Beeper Desktop</b> sur ton PC (via le bouton <b>Télécharger Beeper</b>) et <b>Beeper</b> sur ton téléphone.</div>
-          <div class="advice">2. Crée ton compte gratuit Beeper (1 seul compte pour PC + mobile).</div>
-          <div class="advice">3. Dans Beeper → <b>Settings → Chat Networks</b>, connecte <b>WhatsApp</b>, <b>Instagram</b> et <b>Google Messages (SMS)</b>.</div>
-          <div class="advice">4. Coche les réseaux à gauche : tu peux ensuite ouvrir Beeper en un clic depuis Cørtex sur PC comme sur mobile.</div>
+      <details class="card bp-cfg" ${!token ? 'open' : ''}>
+        <summary>Connexion Beeper Desktop API (${token ? 'ACTIF' : 'À CONFIGURER'})</summary>
+        <div style="padding-top:10px;display:flex;flex-direction:column;gap:8px">
+          <div class="lbl" style="font-size:16px">Dans <b>Beeper Desktop → Settings → Integrations</b>, active <b>Beeper Desktop API</b> (port 23373), clique sur <b>+</b> pour créer un <b>Access Token</b>, puis colle-le ici (stocké uniquement sur cet appareil) :</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="bp-url" value="${esc(url)}" placeholder="http://localhost:23373" class="crt-in" style="flex:1;min-width:180px">
+            <input id="bp-tok" type="password" value="${esc(token)}" placeholder="Access Token Beeper" class="crt-in" style="flex:2;min-width:200px">
+            <button class="crt-btn" id="bp-save">Connecter</button>
+          </div>
+          <div class="lbl" style="font-size:15px">Note : l'API tourne localement sur ton PC tant que Beeper Desktop est ouvert. Sur mobile, utilise le bouton <b>↗ App Beeper</b>. <a href="https://www.beeper.com/download" target="_blank" rel="noopener" style="color:var(--g)">Télécharger Beeper ↗</a></div>
+        </div>
+      </details>
+
+      <div class="bp-shell">
+        <aside class="card bp-list-card">
+          <h2>Discussions (${filtered.length})</h2>
+          <input id="bp-search" value="${esc(searchQ)}" placeholder="Filtrer..." class="crt-in" style="margin-bottom:8px">
+          <div class="bp-list">
+            ${filtered.length ? filtered.map(c => {
+              const id = chatId(c), unread = Number(c.unreadCount || 0);
+              return `<button class="bp-chat ${id === activeChatId ? 'active' : ''}" data-cid="${esc(id)}">
+                <span class="bp-net">${netLabel(c)}</span>
+                <span class="bp-cname"><b>${esc(chatName(c))}</b><small>${esc(c.preview?.text || '')}</small></span>
+                ${unread > 0 ? `<span class="bp-unread">${unread}</span>` : ''}
+              </button>`;
+            }).join('') : `<div class="lbl" style="font-size:16px">${token ? 'Aucune discussion chargée.' : 'Connecte ton Access Token Beeper ci-dessus.'}</div>`}
+          </div>
+        </aside>
+
+        <section class="card bp-thread-card">
+          <h2>${active ? `[${netLabel(active)}] ${esc(chatName(active))}` : 'Conversation'}</h2>
+          <div class="bp-feed" id="bp-feed">
+            ${messages.length ? messages.map(m => `
+              <div class="bp-msg ${m.isSender ? 'me' : ''}">
+                <div class="bp-meta"><b>${esc(msgSender(m))}</b><span>${esc(msgTime(m))}</span></div>
+                <div class="bp-txt">${esc(msgText(m))}</div>
+              </div>`).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>'}
+          </div>
+          <form class="bp-send" id="bp-form">
+            <input id="bp-input" class="crt-in" placeholder="Écrire un message..." autocomplete="off" ${active ? '' : 'disabled'}>
+            <button type="submit" class="crt-btn" ${active ? '' : 'disabled'}>Envoyer ▶</button>
+          </form>
         </section>
       </div>`;
 
-    root.querySelectorAll('[data-net]').forEach(cb => cb.onchange = async () => {
-      state[cb.dataset.net] = cb.checked;
+    root.querySelector('#bp-save').onclick = () => {
+      localStorage.setItem(LS_URL, root.querySelector('#bp-url').value.trim() || DEFAULT_URL);
+      localStorage.setItem(LS_TOK, root.querySelector('#bp-tok').value.trim());
+      statusMsg = '[CONNEXION À BEEPER...]';
       drawChat(root);
-      await saveState();
+      loadChats(root);
+    };
+    const ref = root.querySelector('#bp-refresh');
+    if (ref) ref.onclick = () => loadChats(root);
+    root.querySelector('#bp-search').oninput = e => { searchQ = e.target.value; drawChat(root); root.querySelector('#bp-search').focus(); };
+    root.querySelectorAll('[data-cid]').forEach(b => b.onclick = () => {
+      activeChatId = b.dataset.cid;
+      messages = [];
+      drawChat(root);
+      loadMessages(root, false);
     });
+    root.querySelector('#bp-form').onsubmit = async e => {
+      e.preventDefault();
+      const inp = root.querySelector('#bp-input');
+      const text = inp.value.trim();
+      if (!text || !activeChatId) return;
+      inp.value = '';
+      try {
+        await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages`, {
+          method: 'POST',
+          body: JSON.stringify({ text })
+        });
+        await loadMessages(root, false);
+      } catch (err) {
+        statusMsg = `[ENVOI ÉCHOUÉ : ${err.message}]`;
+        drawChat(root);
+      }
+    };
   }
 
   function renderChat(root) {
     drawChat(root);
-    syncFromCloud(root);
+    if (cfg().token) {
+      loadChats(root);
+      startPolling(root);
+    }
   }
 
   window.renderChat = renderChat;

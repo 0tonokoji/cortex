@@ -229,3 +229,30 @@ a.crt-btn{text-decoration:none}
 @media(max-width:800px){
   nav button b{font-size:11px!important}
 }
+
+/* ===== Client Beeper intégré CRT ===== */
+.bp-cfg{margin-bottom:14px;padding-top:10px}.bp-cfg::before{display:none!important}
+.bp-cfg summary{cursor:pointer;color:var(--g);font-size:19px;text-transform:uppercase;letter-spacing:.6px}
+.bp-shell{display:grid;grid-template-columns:280px 1fr;gap:14px;min-height:460px}
+.bp-list-card,.bp-thread-card{display:flex;flex-direction:column;min-height:0}
+.bp-list{display:flex;flex-direction:column;gap:4px;overflow-y:auto;max-height:520px}
+.bp-chat{display:flex;align-items:center;gap:8px;padding:7px 8px;background:var(--bg);border:1px solid var(--g4);color:var(--txt);cursor:pointer;font:inherit;text-align:left;width:100%}
+.bp-chat:hover{border-color:var(--g2);background:#051e10}
+.bp-chat.active{background:var(--g4);border-color:var(--g);box-shadow:inset 0 0 8px rgba(61,240,138,.25)}
+.bp-net{font-size:14px;padding:1px 5px;border:1px solid var(--g2);color:var(--g);flex:none}
+.bp-cname{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.1}
+.bp-cname b,.bp-cname small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400}
+.bp-cname b{color:var(--g);font-size:19px}.bp-cname small{color:var(--mut);font-size:15px}
+.bp-unread{background:var(--g);color:#000;font-size:15px;padding:0 6px;flex:none}
+.bp-feed{flex:1;overflow-y:auto;max-height:460px;display:flex;flex-direction:column;gap:8px;padding:6px 4px 10px}
+.bp-msg{background:var(--bg);border:1px solid var(--g4);border-left:3px solid var(--g2);padding:6px 10px;max-width:86%}
+.bp-msg.me{align-self:flex-end;border-left:1px solid var(--g2);border-right:3px solid var(--g);background:#052412}
+.bp-meta{display:flex;justify-content:space-between;gap:12px;font-size:15px;color:var(--mut);margin-bottom:2px}
+.bp-meta b{color:var(--g);font-weight:400}
+.bp-txt{white-space:pre-wrap;word-break:break-word;font-size:20px;line-height:1.2}
+.bp-send{display:flex;gap:8px;padding-top:8px;border-top:1px dashed var(--g4)}
+@media(max-width:800px){
+  .bp-shell{grid-template-columns:1fr}
+  .bp-list{max-height:200px}
+  .bp-feed{max-height:300px}
+}
