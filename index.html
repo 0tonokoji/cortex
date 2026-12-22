@@ -3,24 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#020d07">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Cørtex</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<nav id="nav">
-  <div class="brand">C<span>ø</span>rtex</div>
-  <button data-view="home" class="active"><i>◉</i><b>Accueil</b></button>
-  <button data-view="gamedev"><i>🎮</i><b>Gamedev</b></button>
-  <button data-view="mp"><i>🎯</i><b>Middle - Perfect</b></button>
-  <button data-view="music"><i>🎵</i><b>Musique</b></button>
-</nav>
-<main id="app"></main>
+<div class="bezel">
+  <div class="screen">
+    <header class="topbar"><span>SYS://CORTEX</span><span class="m-hide">FILE</span><span class="m-hide">NET</span><span class="m-hide">TOOLS</span><span class="sp"></span><span id="clock">00:00:00</span></header>
+    <div class="body">
+      <nav id="nav">
+        <div class="brand">CØRTEX</div>
+        <button data-view="home" class="active"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M1 2h14v12H1V2zm2 2v8h10V4H3zm1 2h2v1H5v1H4V6zm2 1h1v1H6V7zm-2 2h1v1H4V9zm4 0h4v1H8V9z"/></svg><b>Accueil</b></button>
+        <button data-view="gamedev"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M1 3h5l1 2h8v8H1V3zm2 3v5h10V6H3z"/></svg><b>Gamedev</b></button>
+        <button data-view="mp"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M6 1h4v3H6V1zm1 3h2v3h5v2h-1v4h-3V9H9v4H7V9H6v4H3V9H2V7h5V4z"/></svg><b>Middle-Perfect</b></button>
+        <button data-view="music"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="currentColor" d="M6 2h8v2h-1v7h-3V9h2V5H7v7H4v-2h2V2z"/></svg><b>Musique</b></button>
+      </nav>
+      <main id="app"></main>
+    </div>
+  </div>
+  <div class="bezel-foot"><div class="slot"></div><div class="vents"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><span class="led"></span></div></div>
+</div>
 <script src="data.js"></script>
 <script src="music.js"></script>
 <script src="app.js"></script>
