@@ -132,7 +132,7 @@
   const audio = new Audio();
   audio.preload = 'metadata';
   audio.volume = Number(localStorage.getItem(LS_VOL) ?? 0.85);
-  let tracks = [], currentIdx = -1, currentUrl = null;
+  let tracks = [], tracksLoaded = false, currentIdx = -1, currentUrl = null;
   let audioCtx = null, analyser = null, sourceNode = null, freqData = null, rafId = 0;
   let vizMode = localStorage.getItem(LS_VIZ) || 'waterfall';
   let playedSec = 0, lastTime = 0, scrobbledCurrent = false, scrobbleMsg = '';
@@ -552,8 +552,10 @@
   }
 
   // --- Contrôles lecture ---
-  async function loadTracks() {
+  async function loadTracks(force = false) {
+    if (tracksLoaded && !force) return;
     tracks = (await dbAll()).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    tracksLoaded = true;
   }
 
   async function playIndex(idx) {
@@ -809,6 +811,7 @@ alter table cortex_tracks disable row level security;
         if (!cover) cover = await fetchOnlineCover(artist, title);
         await dbPut({ id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'local', title, artist, album: 'Local', cover, blob: f, addedAt: Date.now(), synced: false });
       }
+      await loadTracks(true);
       renderPlayer(root);
     };
     root.querySelector('#pl-add-url').onclick = async () => {
@@ -818,6 +821,7 @@ alter table cortex_tracks disable row level security;
       let cover = root.querySelector('#pl-u-cover').value.trim();
       if (!cover) cover = await fetchOnlineCover(artist, title);
       await dbPut({ id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'url', url, title, artist, album: 'URL', cover, addedAt: Date.now(), synced: false });
+      await loadTracks(true);
       renderPlayer(root);
     };
     root.querySelector('#pl-export').onclick = () => {
@@ -830,6 +834,7 @@ alter table cortex_tracks disable row level security;
       try {
         const list = JSON.parse(await f.text());
         for (const t of list) if (t && t.url) await dbPut({ id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'url', url: t.url, title: t.title || 'Piste', artist: t.artist || 'Stream', cover: t.cover || '', album: t.album || 'URL', addedAt: Date.now(), synced: false });
+        await loadTracks(true);
         renderPlayer(root);
       } catch {}
     };
@@ -866,6 +871,7 @@ alter table cortex_tracks disable row level security;
         });
         sbUsage = await sbGetUsage();
         syncStatus = `[OK : +${res.uploaded} envoyée(s), +${res.pulled} reçue(s), ${res.total} sur le cloud${res.skipped?.length ? ` · ${res.skipped.length} ignorée(s) : ${res.skipped.join(' ; ')}` : ''}]`;
+        await loadTracks(true);
         renderPlayer(root);
       } catch (err) {
         progEl.hidden = true;
@@ -896,6 +902,7 @@ alter table cortex_tracks disable row level security;
       } else {
         syncStatus = '[BIBLIOTHÈQUE LOCALE VIDÉE]';
       }
+      await loadTracks(true);
       renderPlayer(root);
     };
     root.querySelectorAll('[data-play]').forEach(el => el.onclick = () => playIndex(Number(el.dataset.play)));
@@ -906,6 +913,7 @@ alter table cortex_tracks disable row level security;
       if (idx === currentIdx) { audio.pause(); audio.src = ''; currentIdx = -1; renderMini(); }
       else if (idx < currentIdx) currentIdx--;
       await dbDel(id);
+      await loadTracks(true);
       renderPlayer(root);
     });
   }

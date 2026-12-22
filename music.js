@@ -23,7 +23,7 @@ const mapListen = l => {
 };
 async function fetchAll(user) {
   const [h, p] = await Promise.all([
-    lbGet(`/user/${encodeURIComponent(user)}/listens?count=1000`),
+    lbGet(`/user/${encodeURIComponent(user)}/listens?count=200`),
     lbGet(`/user/${encodeURIComponent(user)}/playing-now`).catch(() => null)
   ]);
   const playing = p && p.payload && p.payload.listens && p.payload.listens[0];
@@ -62,46 +62,14 @@ function stats(ls) {
     albums: topN(ls.filter(l => l.album), l => l.artist + '—' + l.album, 6) };
 }
 
-async function renderMusic(root) {
-  const user = localStorage.getItem('cortex.lbUser') || 'Otonokoji';
-  const colorCovers = localStorage.getItem('cortex.colorCovers') === '1';
-  document.body.classList.toggle('color-covers', colorCovers);
-  root.innerHTML = `<div class="lf-load">Chargement de la musique…</div>`;
-  let data, src = 'reel', note = '';
-  const [lbRes, cloud, libCovers, avatarUrl] = await Promise.all([
-    fetchAll(user).catch(e => { note = e.message; return null; }),
-    window.fetchCortexCloudListens ? window.fetchCortexCloudListens() : Promise.resolve([]),
-    window.getCortexLibraryCovers ? window.getCortexLibraryCovers() : Promise.resolve({}),
-    window.cortexAvatar ? window.cortexAvatar.load() : Promise.resolve('')
-  ]);
-  data = lbRes;
-  const local = (window.getCortexLocalListens ? window.getCortexLocalListens() : []);
-  const playerAll = [...cloud, ...local];
-  if (data && !data.listens.length && !playerAll.length) { note = 'Compte connecté, mais aucune écoute enregistrée pour le moment. Lance un morceau avec Web Scrobbler ou le Lecteur intégré : voici un aperçu avec des données d\'exemple.'; data = null; }
-  if (!data && !playerAll.length) { data = { listens: demoListens(), playing: null }; src = 'demo'; }
-  else if (!data) { data = { listens: [], playing: null }; src = 'reel'; }
-  // Fusion des écoutes ListenBrainz + Cloud Supabase (PC/Mobile) + locales (déduplication à 2 min près)
-  const merged = [...data.listens];
-  playerAll.forEach(l => {
-    const dup = merged.some(m => m.artist === l.artist && m.title === l.title && Math.abs(m.t - l.t) < 120e3);
-    if (!dup) merged.push(l);
-  });
-  // Complète les pochettes manquantes à partir de la bibliothèque locale/cloud
-  merged.forEach(m => {
-    if (!m.cover) {
-      const k1 = `${(m.artist || '').toLowerCase()}||${(m.title || '').toLowerCase()}`;
-      const k2 = `||${(m.title || '').toLowerCase()}`;
-      m.cover = libCovers[k1] || libCovers[k2] || '';
-    }
-  });
-  merged.sort((a, b) => b.t - a.t);
-  const playerCount = merged.filter(m => m.source === 'player').length;
-  const ls = merged, s = stats(ls), mx = Math.max(...s.days.map(d => d.n), 1), mh = Math.max(...s.hours, 1), mxA = s.artists[0] ? s.artists[0].n : 1;
-  const np = (window.getCortexNowPlaying ? window.getCortexNowPlaying() : null) || data.playing;
+let musicCache = null, musicLastFetch = 0, musicFetching = false;
+
+function drawMusic(root, state) {
+  const { user, colorCovers, ls, s, mx, mh, mxA, np, src, note, playerCount, avatarUrl } = state;
   root.innerHTML = `
   <section class="lf-head">
     <label class="lf-avatar" title="Changer la photo de profil">${avatarUrl ? `<img src="${esc(avatarUrl)}" alt="${esc(user)}">` : esc(user[0].toUpperCase())}<span class="av-edit">✎</span><input type="file" id="lf-av-in" accept="image/*" hidden></label>
-    <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz${playerCount ? ` + ${playerCount} lecteur` : ''} ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'}</div>
+    <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz${playerCount ? ` + ${playerCount} lecteur` : ''} ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'} <button class="crt-btn" id="lf-ref" style="padding:1px 7px;font-size:14px;margin-left:6px" title="Actualiser">↻</button></div>
       <label class="crt-check"><input type="checkbox" id="covColor" ${colorCovers ? 'checked' : ''}><span>Couleurs pochettes</span></label>
     </div>
     <div class="lf-nums">
@@ -133,11 +101,70 @@ async function renderMusic(root) {
     localStorage.setItem('cortex.colorCovers', on ? '1' : '0');
     document.body.classList.toggle('color-covers', on);
   };
+  root.querySelector('#lf-ref').onclick = () => refreshMusic(root, true);
   const avIn = root.querySelector('#lf-av-in');
   if (avIn && window.cortexAvatar) avIn.onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     await window.cortexAvatar.saveFile(f);
-    renderMusic(root);
+    refreshMusic(root, true);
   };
 }
+
+async function refreshMusic(root, force = false) {
+  if (musicFetching && !force) return;
+  musicFetching = true;
+  const user = localStorage.getItem('cortex.lbUser') || 'Otonokoji';
+  const colorCovers = localStorage.getItem('cortex.colorCovers') === '1';
+  document.body.classList.toggle('color-covers', colorCovers);
+  let data, src = 'reel', note = '';
+  const [lbRes, cloud, libCovers, avatarUrl] = await Promise.all([
+    fetchAll(user).catch(e => { note = e.message; return null; }),
+    window.fetchCortexCloudListens ? window.fetchCortexCloudListens() : Promise.resolve([]),
+    window.getCortexLibraryCovers ? window.getCortexLibraryCovers() : Promise.resolve({}),
+    window.cortexAvatar ? window.cortexAvatar.load() : Promise.resolve('')
+  ]);
+  musicFetching = false;
+  musicLastFetch = Date.now();
+  data = lbRes;
+  const local = (window.getCortexLocalListens ? window.getCortexLocalListens() : []);
+  const playerAll = [...cloud, ...local];
+  if (data && !data.listens.length && !playerAll.length) { note = 'Compte connecté, mais aucune écoute enregistrée pour le moment. Lance un morceau avec Web Scrobbler ou le Lecteur intégré : voici un aperçu avec des données d\'exemple.'; data = null; }
+  if (!data && !playerAll.length) { data = { listens: demoListens(), playing: null }; src = 'demo'; }
+  else if (!data) { data = { listens: [], playing: null }; src = 'reel'; }
+  const merged = [...data.listens];
+  playerAll.forEach(l => {
+    const dup = merged.some(m => m.artist === l.artist && m.title === l.title && Math.abs(m.t - l.t) < 120e3);
+    if (!dup) merged.push(l);
+  });
+  merged.forEach(m => {
+    if (!m.cover) {
+      const k1 = `${(m.artist || '').toLowerCase()}||${(m.title || '').toLowerCase()}`;
+      const k2 = `||${(m.title || '').toLowerCase()}`;
+      m.cover = libCovers[k1] || libCovers[k2] || '';
+    }
+  });
+  merged.sort((a, b) => b.t - a.t);
+  const playerCount = merged.filter(m => m.source === 'player').length;
+  const ls = merged, s = stats(ls), mx = Math.max(...s.days.map(d => d.n), 1), mh = Math.max(...s.hours, 1), mxA = s.artists[0] ? s.artists[0].n : 1;
+  const np = (window.getCortexNowPlaying ? window.getCortexNowPlaying() : null) || data.playing;
+  musicCache = { user, colorCovers, ls, s, mx, mh, mxA, np, src, note, playerCount, avatarUrl };
+  if (root && root.isConnected) drawMusic(root, musicCache);
+}
+
+function renderMusic(root) {
+  const colorCovers = localStorage.getItem('cortex.colorCovers') === '1';
+  document.body.classList.toggle('color-covers', colorCovers);
+  if (musicCache) {
+    // Affichage instantané depuis le cache mémoire (0 ms)
+    musicCache.colorCovers = colorCovers;
+    musicCache.np = (window.getCortexNowPlaying ? window.getCortexNowPlaying() : null) || musicCache.np;
+    drawMusic(root, musicCache);
+    if (Date.now() - musicLastFetch > 60e3) refreshMusic(root, false);
+  } else {
+    root.innerHTML = `<div class="lf-load">Chargement de la musique…</div>`;
+    refreshMusic(root, true);
+  }
+}
+// Préchargement silencieux dès l'initialisation de Cørtex
+setTimeout(() => refreshMusic(null, false), 400);
 window.renderMusic = renderMusic;
