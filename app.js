@@ -9,6 +9,7 @@ const views = {
   compta: () => '<div id="compta"></div>',
   planning: () => '<div id="planning"></div>',
   chat: () => '<div id="chat"></div>',
+  kanade: () => '<div id="kanade"></div>',
   home: () => `
     <div class="page-full">
       <div><h1>Bonjour</h1><p class="sub">Ton second cerveau · mis à jour le ${fmtDate(D.generatedAt)}</p></div>
@@ -18,6 +19,7 @@ const views = {
         <div class="card link" data-go="compta"><div class="lbl">Compta</div><div class="big">+100€</div><div class="lbl">Objectif janvier 2027</div></div>
         <div class="card link" data-go="player"><div class="lbl">Lecteur</div><div class="big">AUDIO</div><div class="lbl">317 pistes cloud</div></div>
         <div class="card link" data-go="chat"><div class="lbl">Messagerie</div><div class="big">BEEPER</div><div class="lbl">WhatsApp · Insta · SMS</div></div>
+        <div class="card link" data-go="kanade"><div class="lbl">IA · Compagne</div><div class="big">KANADE</div><div class="lbl">Gemini + Sprites</div></div>
       </div>
       <div class="full-cols">
         <section class="card full-card">
@@ -96,6 +98,7 @@ function show(v) {
   if (v === 'compta') renderCompta(document.getElementById('compta'));
   if (v === 'planning') renderPlanning(document.getElementById('planning'));
   if (v === 'chat') renderChat(document.getElementById('chat'));
+  if (v === 'kanade') renderKanade(document.getElementById('kanade'));
   app.scrollTop = 0;
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
