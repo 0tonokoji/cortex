@@ -132,7 +132,7 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
   let history = readJSON(LS_HIST, []);    // [{ role: 'user'|'model', text, sprite, ts }]
   let activeSprite = sprites[0]?.name || '';
   let subTab = 'chat'; // 'chat' | 'sprites'
-  let busy = false, statusMsg = '', cloudLoaded = false, importProg = '', editingSpId = '', stopAi = false;
+  let busy = false, statusMsg = '', cloudLoaded = false, importProg = '', editingSpId = '', stopAi = false, typingTimer = null;
   const spriteSrc = s => s?.url || s?.dataUrl || '';
 
   async function saveSprites() {
@@ -594,11 +594,52 @@ Règles :
         try {
           const reply = await askGemini(text);
           if (reply.sprite) activeSprite = reply.sprite;
-          history.push({ role: 'model', text: reply.text, sprite: reply.sprite, ts: Date.now() });
-          await saveHistory();
+          const fullText = reply.text;
+          const entry = { role: 'model', text: fullText, sprite: reply.sprite, ts: Date.now() };
+          history.push(entry);
+          saveHistory();
+          busy = false;
+          if (root.isConnected) {
+            // Effet typewriter fluide façon visual novel / terminal CRT
+            entry.text = '';
+            drawKanade(root);
+            const msgs = root.querySelectorAll('#kn-feed .bp-msg .bp-txt');
+            const target = msgs[msgs.length - 1];
+            const feed = root.querySelector('#kn-feed');
+            if (target) {
+              let idx = 0;
+              const finish = () => {
+                if (typingTimer) { clearTimeout(typingTimer); typingTimer = null; }
+                entry.text = fullText;
+                if (target.isConnected) target.textContent = fullText;
+                if (feed && feed.isConnected) feed.scrollTop = feed.scrollHeight;
+                const i2 = root.querySelector('#kn-input');
+                if (i2) i2.focus();
+              };
+              target.style.cursor = 'pointer';
+              target.title = 'Cliquer pour afficher tout le texte';
+              target.onclick = finish;
+              const step = () => {
+                if (!target.isConnected) { entry.text = fullText; typingTimer = null; return; }
+                idx = Math.min(fullText.length, idx + (fullText.length > 350 ? 3 : 2));
+                entry.text = fullText.slice(0, idx);
+                target.textContent = entry.text + (idx < fullText.length ? '█' : '');
+                if (feed) feed.scrollTop = feed.scrollHeight;
+                if (idx < fullText.length) {
+                  const ch = fullText[idx - 1];
+                  const delay = /[.!?…]/.test(ch) ? 95 : /[,;:]/.test(ch) ? 45 : 16;
+                  typingTimer = setTimeout(step, delay);
+                } else {
+                  finish();
+                }
+              };
+              step();
+            } else {
+              entry.text = fullText;
+            }
+          }
         } catch (err) {
           statusMsg = `[${err.message}]`;
-        } finally {
           busy = false;
           if (root.isConnected) {
             drawKanade(root);
