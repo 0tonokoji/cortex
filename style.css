@@ -182,3 +182,9 @@ h2::before{content:"// "}
 .cp-sub-row{align-items:center}
 .cp-sub-act{display:flex;align-items:center;gap:6px;flex:none}
 .cp-price{color:var(--g);font-weight:400;font-size:22px}
+
+/* ===== Logo Cørtex ===== */
+.top-logo{width:20px;height:20px;display:block;image-rendering:pixelated;border:1px solid var(--g2)}
+.brand{display:flex;flex-direction:column;align-items:center;gap:6px}
+.brand-logo{width:76px;height:76px;display:block;image-rendering:pixelated;border:2px solid var(--g2);box-shadow:var(--glow)}
+.lock-logo{width:96px;height:96px;display:block;margin:0 auto 10px;image-rendering:pixelated;border:2px solid var(--g);box-shadow:var(--glow)}

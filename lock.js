@@ -19,6 +19,7 @@
     <div class="lock-box">
       <div class="lock-bar">SYS://CORTEX · AUTH</div>
       <div class="lock-body">
+        <img class="lock-logo" src="icons/icon-192.png" alt="Cørtex">
         <div class="lock-title">ACCÈS RESTREINT</div>
         <div class="lbl" style="font-size:17px">Entre le code d'accès :</div>
         <div class="lock-dots" id="lk-dots">_ _ _ _ _</div>
