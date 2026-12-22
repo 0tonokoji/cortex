@@ -273,3 +273,29 @@ main:has(#chat){display:flex;flex-direction:column;overflow:hidden;padding:12px 
   #chat .bp-list{max-height:220px}
   #chat .bp-feed{min-height:260px}
 }
+
+/* ===== Plein écran pour Accueil, Gamedev et Planning ===== */
+main:has(.page-full),main:has(#planning){display:flex;flex-direction:column;overflow:hidden;padding:14px 18px 16px}
+.page-full,#planning{display:flex;flex-direction:column;flex:1;min-height:0;height:100%}
+.full-cols{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;flex:1;min-height:0}
+.full-card{display:flex;flex-direction:column;min-height:0}
+.full-scroll{flex:1;min-height:0;overflow-y:auto}
+.gd-projects{grid-template-columns:repeat(3,1fr)}
+.gd-card{display:flex;flex-direction:column;min-height:210px}
+/* --- Planning plein écran 2 colonnes --- */
+.plan-shell{display:grid;grid-template-columns:1.55fr 1fr;gap:14px;flex:1;min-height:0}
+.plan-cal-card{display:flex;flex-direction:column;min-height:0}
+.cal-body{flex:1;min-height:0;grid-auto-rows:1fr}
+.plan-cal-card .cal-cell{min-height:0;height:100%;gap:4px}
+.cal-pills{display:flex;flex-direction:column;gap:2px;width:100%;overflow:hidden}
+.cal-pill{display:block;font-size:14px;line-height:1.1;padding:1px 4px;background:rgba(61,240,138,.08);border-left:3px solid var(--g);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt)}
+.plan-side{display:flex;flex-direction:column;gap:14px;min-height:0}
+.plan-day-card{display:flex;flex-direction:column;flex:1.4;min-height:0}
+.plan-up-card{display:flex;flex-direction:column;flex:1;min-height:0}
+@media(max-width:960px){
+  main:has(.page-full),main:has(#planning){overflow-y:auto}
+  .page-full,#planning{height:auto}
+  .full-cols,.plan-shell,.gd-projects{grid-template-columns:1fr}
+  .cal-body{grid-auto-rows:minmax(56px,auto)}
+  .cal-pills{display:none}
+}

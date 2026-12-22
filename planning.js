@@ -121,7 +121,11 @@
         const col = e.done ? '#157a40' : (e.color || '#3df08a');
         return `<i class="cal-dot" style="background:${col}"></i>`;
       }).join('');
-      cells.push(`<button class="${cls}" data-day="${iso}"><span class="cal-num">${d}</span>${dayEvs.length ? `<span class="cal-dots">${dots}${dayEvs.length > 4 ? `+${dayEvs.length - 4}` : ''}</span>` : ''}${openCount ? `<span class="cal-cnt">${openCount}</span>` : ''}</button>`);
+      const pills = dayEvs.slice(0, 2).map(e => {
+        const col = e.done ? '#157a40' : (e.color || '#3df08a');
+        return `<span class="cal-pill" style="border-left-color:${col}">${esc(e.title)}</span>`;
+      }).join('');
+      cells.push(`<button class="${cls}" data-day="${iso}"><span class="cal-num">${d}</span>${pills ? `<span class="cal-pills">${pills}</span>` : ''}${dayEvs.length ? `<span class="cal-dots">${dots}${dayEvs.length > 4 ? `+${dayEvs.length - 4}` : ''}</span>` : ''}${openCount ? `<span class="cal-cnt">${openCount}</span>` : ''}</button>`);
     }
 
     const selEvents = allMonth.filter(e => e.date === selectedDate).sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
@@ -150,64 +154,68 @@
 
       ${statusMsg ? `<div class="advice">${esc(statusMsg)}</div>` : ''}
 
-      <section class="card" style="margin-bottom:14px">
-        <h2>${MONTHS[viewM]} ${viewY}</h2>
-        <div class="cal-grid cal-head">${DAYS.map(d => `<div>${d}</div>`).join('')}</div>
-        <div class="cal-grid">${cells.join('')}</div>
-      </section>
-
-      <div class="grid">
-        <section class="card">
-          <h2>${esc(selLabel)}</h2>
-          <div id="cal-day-list">
-            ${selEvents.length ? selEvents.map(e => {
-              const col = e.color || '#3df08a';
-              if (e.renewal) return `
-                <div class="row cal-ev-row" style="border-left:4px solid ${col};padding-left:8px">
-                  <span><span class="tag" style="color:${col}">compta</span> ${esc(e.title)}</span>
-                  <span class="lbl" style="font-size:15px">auto</span>
-                </div>`;
-              return `
-                <div class="row cal-ev-row ${e.done ? 'ev-done' : ''}" style="border-left:4px solid ${col};padding-left:8px">
-                  <label class="crt-check" style="margin:0;flex:1;min-width:0">
-                    <input type="checkbox" data-tog="${esc(e.id)}" ${e.done ? 'checked' : ''}>
-                    <span class="cal-ev-txt">${e.time ? `<b style="color:${col}">${esc(e.time)}</b> ` : ''}${esc(e.title)} <span class="tag" style="color:${col}">${esc(e.tag || 'perso')}</span>${e.note ? `<br><small class="lbl" style="font-size:15px">${esc(e.note)}</small>` : ''}</span>
-                  </label>
-                  <button class="crt-btn pl-del" data-edit="${esc(e.id)}" title="Modifier">✎</button>
-                  <button class="crt-btn crt-danger pl-del" data-del="${esc(e.id)}">×</button>
-                </div>`;
-            }).join('') : '<div class="lbl">Aucun évènement prévu ce jour.</div>'}
-          </div>
-          <div class="pl-url-form" style="margin-top:10px">
-            <div class="lbl" style="font-size:16px" id="ev-form-lbl">${editingId ? 'Modifier l\'évènement' : `Ajouter un évènement le ${esc(selectedDate)}`}</div>
-            <input id="ev-title" placeholder="Titre (ex: Session Middle-Perfect...)" class="crt-in">
-            <div style="display:flex;gap:8px">
-              <input id="ev-time" type="time" class="crt-in" style="width:130px">
-              <select id="ev-tag" class="crt-in" style="flex:1">${TAGS.map(t => `<option value="${t}">#${t}</option>`).join('')}</select>
-            </div>
-            <div class="cal-colors">
-              <span class="lbl" style="font-size:16px">Couleur :</span>
-              ${COLORS.map(c => `<button type="button" class="cal-swatch ${pickedColor === c.hex ? 'on' : ''}" data-col="${c.hex}" title="${c.label}" style="background:${c.hex}"></button>`).join('')}
-            </div>
-            <input id="ev-note" placeholder="Note (optionnel)" class="crt-in">
-            <div style="display:flex;gap:8px">
-              <button class="crt-btn" id="ev-add" style="flex:1">${editingId ? 'Mettre à jour' : '+ Ajouter au calendrier'}</button>
-              <button class="crt-btn" id="ev-cancel" ${editingId ? '' : 'hidden'}>Annuler</button>
-            </div>
-          </div>
+      <div class="plan-shell">
+        <section class="card plan-cal-card">
+          <h2>${MONTHS[viewM]} ${viewY}</h2>
+          <div class="cal-grid cal-head">${DAYS.map(d => `<div>${d}</div>`).join('')}</div>
+          <div class="cal-grid cal-body">${cells.join('')}</div>
         </section>
 
-        <section class="card">
-          <h2>Prochains 14 jours</h2>
-          ${upcoming.length ? upcoming.map(e => {
-            const col = e.color || '#3df08a';
-            return `
-              <div class="row cal-up-row" data-jump="${esc(e.date)}" style="cursor:pointer;border-left:4px solid ${col};padding-left:8px">
-                <span>${esc(e.title)}<br><span class="tag" style="color:${col}">${esc(e.tag || 'perso')}</span></span>
-                <span class="lbl" style="text-align:right;white-space:nowrap">${esc(e.date.slice(5))}${e.time ? `<br>${esc(e.time)}` : ''}</span>
-              </div>`;
-          }).join('') : '<div class="lbl">Rien de prévu dans les 14 prochains jours.</div>'}
-        </section>
+        <div class="plan-side">
+          <section class="card plan-day-card">
+            <h2>${esc(selLabel)}</h2>
+            <div id="cal-day-list" class="full-scroll">
+              ${selEvents.length ? selEvents.map(e => {
+                const col = e.color || '#3df08a';
+                if (e.renewal) return `
+                  <div class="row cal-ev-row" style="border-left:4px solid ${col};padding-left:8px">
+                    <span><span class="tag" style="color:${col}">compta</span> ${esc(e.title)}</span>
+                    <span class="lbl" style="font-size:15px">auto</span>
+                  </div>`;
+                return `
+                  <div class="row cal-ev-row ${e.done ? 'ev-done' : ''}" style="border-left:4px solid ${col};padding-left:8px">
+                    <label class="crt-check" style="margin:0;flex:1;min-width:0">
+                      <input type="checkbox" data-tog="${esc(e.id)}" ${e.done ? 'checked' : ''}>
+                      <span class="cal-ev-txt">${e.time ? `<b style="color:${col}">${esc(e.time)}</b> ` : ''}${esc(e.title)} <span class="tag" style="color:${col}">${esc(e.tag || 'perso')}</span>${e.note ? `<br><small class="lbl" style="font-size:15px">${esc(e.note)}</small>` : ''}</span>
+                    </label>
+                    <button class="crt-btn pl-del" data-edit="${esc(e.id)}" title="Modifier">✎</button>
+                    <button class="crt-btn crt-danger pl-del" data-del="${esc(e.id)}">×</button>
+                  </div>`;
+              }).join('') : '<div class="lbl">Aucun évènement prévu ce jour.</div>'}
+            </div>
+            <div class="pl-url-form" style="margin-top:10px">
+              <div class="lbl" style="font-size:16px" id="ev-form-lbl">${editingId ? 'Modifier l\'évènement' : `Ajouter un évènement le ${esc(selectedDate)}`}</div>
+              <input id="ev-title" placeholder="Titre (ex: Session Middle-Perfect...)" class="crt-in">
+              <div style="display:flex;gap:8px">
+                <input id="ev-time" type="time" class="crt-in" style="width:130px">
+                <select id="ev-tag" class="crt-in" style="flex:1">${TAGS.map(t => `<option value="${t}">#${t}</option>`).join('')}</select>
+              </div>
+              <div class="cal-colors">
+                <span class="lbl" style="font-size:16px">Couleur :</span>
+                ${COLORS.map(c => `<button type="button" class="cal-swatch ${pickedColor === c.hex ? 'on' : ''}" data-col="${c.hex}" title="${c.label}" style="background:${c.hex}"></button>`).join('')}
+              </div>
+              <input id="ev-note" placeholder="Note (optionnel)" class="crt-in">
+              <div style="display:flex;gap:8px">
+                <button class="crt-btn" id="ev-add" style="flex:1">${editingId ? 'Mettre à jour' : '+ Ajouter au calendrier'}</button>
+                <button class="crt-btn" id="ev-cancel" ${editingId ? '' : 'hidden'}>Annuler</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card plan-up-card">
+            <h2>Prochains 14 jours</h2>
+            <div class="full-scroll">
+              ${upcoming.length ? upcoming.map(e => {
+                const col = e.color || '#3df08a';
+                return `
+                  <div class="row cal-up-row" data-jump="${esc(e.date)}" style="cursor:pointer;border-left:4px solid ${col};padding-left:8px">
+                    <span>${esc(e.title)}<br><span class="tag" style="color:${col}">${esc(e.tag || 'perso')}</span></span>
+                    <span class="lbl" style="text-align:right;white-space:nowrap">${esc(e.date.slice(5))}${e.time ? `<br>${esc(e.time)}` : ''}</span>
+                  </div>`;
+              }).join('') : '<div class="lbl">Rien de prévu dans les 14 prochains jours.</div>'}
+            </div>
+          </section>
+        </div>
       </div>`;
 
     root.querySelector('#cal-prev').onclick = () => { viewM--; if (viewM < 0) { viewM = 11; viewY--; } statusMsg = ''; drawPlanning(root); };
