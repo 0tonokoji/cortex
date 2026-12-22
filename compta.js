@@ -159,6 +159,7 @@
     const startLabel = startDays > 0 ? `Début dans J-${startDays} (${data.goal.startMonth})` : `Actif depuis ${data.goal.startMonth}`;
 
     root.innerHTML = `
+      <div class="page-full">
       <div class="pl-head-row">
         <div>
           <h1>Compta</h1>
@@ -185,10 +186,10 @@
         <div class="lbl" style="font-size:17px">Pour faire <b>${fmtEur(goalAmt)}</b> de bénéfice net avec tes abonnements actuels, il faut générer au moins <b>${fmtEur(neededIncome)}</b> de revenus sur le mois.</div>
       </section>
 
-      <div class="grid">
-        <section class="card">
+      <div class="full-cols">
+        <section class="card full-card">
           <h2>Abonnements &amp; renouvellements</h2>
-          <div id="cp-subs">
+          <div id="cp-subs" class="full-scroll">
             ${data.subscriptions.map(s => {
               const r = nextRenewalInfo(s.renewalDay);
               return `<div class="row cp-sub-row">
@@ -222,9 +223,9 @@
           </div>
         </section>
 
-        <section class="card">
+        <section class="card full-card">
           <h2>Mouvements · ${esc(currentMonth)}</h2>
-          <div id="cp-entries">
+          <div id="cp-entries" class="full-scroll">
             ${monthEntries.map(e => `
               <div class="row" style="align-items:center">
                 <span>${esc(e.label)}<br><span class="lbl" style="font-size:15px">${e.type === 'income' ? '[REVENU]' : '[DÉPENSE]'} · ${esc(e.date || e.month)}</span></span>
@@ -247,6 +248,7 @@
             <button class="crt-btn" id="cp-e-add">+ Ajouter</button>
           </div>
         </section>
+      </div>
       </div>`;
 
     root.querySelector('#cp-month').onchange = e => { currentMonth = e.target.value || currentMonth; renderCompta(root); };

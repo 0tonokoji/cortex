@@ -276,7 +276,7 @@ main:has(#chat){display:flex;flex-direction:column;overflow:hidden;padding:12px 
 
 /* ===== Plein écran pour Accueil, Gamedev et Planning ===== */
 main:has(.page-full),main:has(#planning){display:flex;flex-direction:column;overflow:hidden;padding:14px 18px 16px}
-.page-full,#planning{display:flex;flex-direction:column;flex:1;min-height:0;height:100%}
+.page-full,#planning,#compta{display:flex;flex-direction:column;flex:1;min-height:0;height:100%}
 .full-cols{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;flex:1;min-height:0}
 .full-card{display:flex;flex-direction:column;min-height:0}
 .full-scroll{flex:1;min-height:0;overflow-y:auto}

@@ -1,5 +1,5 @@
 // Service worker : l'interface fonctionne hors ligne, les appels API (ListenBrainz) passent toujours par le réseau.
-const CACHE = 'cortex-v26';
+const CACHE = 'cortex-v27';
 const SHELL = ['./', 'index.html', 'style.css', 'lock.js', 'app.js', 'player.js', 'compta.js', 'planning.js', 'messages.js', 'music.js', 'data.js', 'manifest.json', 'icons/icon-64.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())));
