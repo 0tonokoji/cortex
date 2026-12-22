@@ -1,9 +1,14 @@
-// Lecteur audio intégré Cørtex : IndexedDB (fichiers locaux), import URL, spectrogramme Web Audio API,
-// mini-lecteur persistant et scrobbling automatique vers le tracker local + ListenBrainz (si token saisi).
+// Lecteur audio intégré Cørtex :
+// - IndexedDB (fichiers locaux + pochettes extraites des tags ID3/FLAC)
+// - Recherche auto de pochette (iTunes Search API) + respect du mode "Couleurs pochettes"
+// - Import URL + export/import playlist .json
+// - Sync Cloud Supabase optionnelle (REST pur, clés stockées uniquement en localStorage)
+// - Spectrogramme Web Audio API + mini-lecteur persistant + scrobbling local/ListenBrainz
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const DB_NAME = 'cortex-audio-db', STORE = 'tracks';
   const LS_LOCAL = 'cortex.localListens', LS_TOKEN = 'cortex.lbToken', LS_VIZ = 'cortex.vizMode', LS_VOL = 'cortex.playerVol';
+  const LS_SB_URL = 'cortex.sbUrl', LS_SB_KEY = 'cortex.sbKey', LS_SB_BUCKET = 'cortex.sbBucket';
 
   // --- IndexedDB ---
   function openDB() {
@@ -32,16 +37,103 @@
   const dbPut = t => dbOp('readwrite', st => st.put(t));
   const dbDel = id => dbOp('readwrite', st => st.delete(id));
 
+  // --- Helpers pochettes (extraction ID3v2 APIC + lookup iTunes) ---
+  function bytesToDataUrl(bytes, mime) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${mime || 'image/jpeg'};base64,${btoa(bin)}`;
+  }
+
+  async function extractEmbeddedCover(file) {
+    try {
+      const head = new Uint8Array(await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer());
+      // MP3 ID3v2
+      if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
+        const ver = head[3];
+        const tagSize = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+        let pos = 10;
+        const limit = Math.min(head.length, 10 + tagSize);
+        while (pos + 10 < limit) {
+          const fid = String.fromCharCode(head[pos], head[pos + 1], head[pos + 2], head[pos + 3]);
+          if (!fid.trim()) break;
+          const size = ver === 4
+            ? ((head[pos + 4] & 0x7f) << 21) | ((head[pos + 5] & 0x7f) << 14) | ((head[pos + 6] & 0x7f) << 7) | (head[pos + 7] & 0x7f)
+            : (head[pos + 4] << 24) | (head[pos + 5] << 16) | (head[pos + 6] << 8) | head[pos + 7];
+          const start = pos + 10, end = start + size;
+          if (size <= 0 || end > head.length) break;
+          if (fid === 'APIC') {
+            const enc = head[start];
+            let p = start + 1;
+            let mime = '';
+            while (p < end && head[p] !== 0) mime += String.fromCharCode(head[p++]);
+            p += 2; // null mime + picture type
+            if (enc === 1 || enc === 2) {
+              while (p + 1 < end && !(head[p] === 0 && head[p + 1] === 0)) p += 2;
+              p += 2;
+            } else {
+              while (p < end && head[p] !== 0) p++;
+              p++;
+            }
+            if (p < end) return bytesToDataUrl(head.subarray(p, end), mime || 'image/jpeg');
+          }
+          pos = end;
+        }
+      }
+      // FLAC METADATA_BLOCK_PICTURE (type 6)
+      if (head[0] === 0x66 && head[1] === 0x4c && head[2] === 0x61 && head[3] === 0x43) {
+        let pos = 4;
+        while (pos + 4 < head.length) {
+          const isLast = (head[pos] & 0x80) !== 0;
+          const type = head[pos] & 0x7f;
+          const len = (head[pos + 1] << 16) | (head[pos + 2] << 8) | head[pos + 3];
+          const s = pos + 4, e = s + len;
+          if (e > head.length) break;
+          if (type === 6) {
+            const dv = new DataView(head.buffer, head.byteOffset + s, len);
+            let p = 4;
+            const mLen = dv.getUint32(p); p += 4;
+            const mime = new TextDecoder().decode(head.subarray(s + p, s + p + mLen)); p += mLen;
+            const dLen = dv.getUint32(p); p += 4 + dLen;
+            p += 16; // w, h, depth, colors
+            const imgLen = dv.getUint32(p); p += 4;
+            if (s + p + imgLen <= e) return bytesToDataUrl(head.subarray(s + p, s + p + imgLen), mime || 'image/jpeg');
+          }
+          if (isLast) break;
+          pos = e;
+        }
+      }
+    } catch {}
+    return '';
+  }
+
+  async function fetchOnlineCover(artist, title) {
+    const q = `${artist && artist !== 'Local' && artist !== 'Stream' ? artist + ' ' : ''}${title || ''}`.trim();
+    if (!q) return '';
+    try {
+      const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=1`);
+      if (!r.ok) return '';
+      const j = await r.json();
+      const item = j.results && j.results[0];
+      return item && item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '300x300bb') : '';
+    } catch { return ''; }
+  }
+
+  const hue = s => [...String(s)].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 360;
+  const coverBox = (cover, label, cls = 'sm') => `
+    <div class="cv ${cls}" style="background:linear-gradient(135deg,hsl(${hue(label)},55%,32%),hsl(${(hue(label) + 50) % 360},60%,18%))">
+      <span>${esc((label || '?')[0].toUpperCase())}</span>
+      ${cover ? `<img src="${esc(cover)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+    </div>`;
+
   // --- État global du lecteur ---
   const audio = new Audio();
   audio.preload = 'metadata';
   audio.volume = Number(localStorage.getItem(LS_VOL) ?? 0.85);
   let tracks = [], currentIdx = -1, currentUrl = null;
   let audioCtx = null, analyser = null, sourceNode = null, freqData = null, rafId = 0;
-  let vizMode = localStorage.getItem(LS_VIZ) || 'waterfall'; // 'bars' | 'waterfall'
+  let vizMode = localStorage.getItem(LS_VIZ) || 'waterfall';
   let playedSec = 0, lastTime = 0, scrobbledCurrent = false, scrobbleMsg = '';
-  let rootEl = null, canvasEl = null, miniCanvasEl = null, waterfallBuffer = null;
-  let corsFallback = false;
+  let canvasEl = null, miniCanvasEl = null, waterfallBuffer = null, syncStatus = '';
 
   const fmtTime = s => {
     if (!isFinite(s) || s < 0) return '0:00';
@@ -52,6 +144,92 @@
     const base = name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim();
     const m = base.match(/^(.+?)\s*[-–—]\s*(.+)$/);
     return m ? { artist: m[1].trim(), title: m[2].trim() } : { artist: 'Local', title: base || 'Piste sans titre' };
+  }
+
+  // --- Sync Cloud Supabase (REST pur) ---
+  function sbCfg() {
+    const url = (localStorage.getItem(LS_SB_URL) || '').trim().replace(/\/+$/, '');
+    const key = (localStorage.getItem(LS_SB_KEY) || '').trim();
+    const bucket = (localStorage.getItem(LS_SB_BUCKET) || 'cortex-audio').trim();
+    return url && key ? { url, key, bucket } : null;
+  }
+  const sbHeaders = (cfg, extra = {}) => ({ apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, ...extra });
+
+  async function sbUploadTrack(track) {
+    const cfg = sbCfg();
+    if (!cfg) throw new Error('Supabase non configuré.');
+    let audioUrl = track.url || '';
+    if (track.type === 'local' && track.blob) {
+      const ext = (track.blob.name || '.mp3').match(/\.[^.]+$/)?.[0] || '.mp3';
+      const path = `${encodeURIComponent(track.id)}${ext}`;
+      const up = await fetch(`${cfg.url}/storage/v1/object/${cfg.bucket}/${path}`, {
+        method: 'POST',
+        headers: sbHeaders(cfg, { 'Content-Type': track.blob.type || 'audio/mpeg', 'x-upsert': 'true' }),
+        body: track.blob
+      });
+      if (!up.ok) throw new Error(`Upload audio refusé (${up.status}).`);
+      audioUrl = `${cfg.url}/storage/v1/object/public/${cfg.bucket}/${path}`;
+    }
+    const row = {
+      id: track.id,
+      title: track.title || 'Sans titre',
+      artist: track.artist || 'Local',
+      album: track.album || '',
+      cover: track.cover || '',
+      audio_url: audioUrl,
+      added_at: track.addedAt || Date.now()
+    };
+    const r = await fetch(`${cfg.url}/rest/v1/cortex_tracks`, {
+      method: 'POST',
+      headers: sbHeaders(cfg, { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' }),
+      body: JSON.stringify(row)
+    });
+    if (!r.ok) throw new Error(`Sauvegarde table refusée (${r.status}).`);
+    return audioUrl;
+  }
+
+  async function sbSyncAll() {
+    const cfg = sbCfg();
+    if (!cfg) throw new Error('Configure d\'abord URL + clé anon Supabase.');
+    let uploaded = 0, pulled = 0;
+    // 1. Pousser les pistes locales non synchronisées
+    const localList = await dbAll();
+    for (const t of localList) {
+      if (!t.synced) {
+        const audioUrl = await sbUploadTrack(t);
+        t.synced = true;
+        t.remoteUrl = audioUrl;
+        await dbPut(t);
+        uploaded++;
+      }
+    }
+    // 2. Récupérer les pistes présentes sur le cloud
+    const r = await fetch(`${cfg.url}/rest/v1/cortex_tracks?select=*&order=added_at.desc`, {
+      headers: sbHeaders(cfg)
+    });
+    if (!r.ok) throw new Error(`Lecture bibliothèque cloud refusée (${r.status}).`);
+    const rows = await r.json();
+    const byId = new Map((await dbAll()).map(x => [x.id, x]));
+    for (const row of rows) {
+      if (!byId.has(row.id)) {
+        await dbPut({
+          id: row.id,
+          type: 'url',
+          title: row.title,
+          artist: row.artist,
+          album: row.album || '',
+          cover: row.cover || '',
+          url: row.audio_url,
+          addedAt: Number(row.added_at) || Date.now(),
+          synced: true
+        });
+        pulled++;
+      } else {
+        const cur = byId.get(row.id);
+        if (!cur.cover && row.cover) { cur.cover = row.cover; await dbPut(cur); }
+      }
+    }
+    return { uploaded, pulled, total: rows.length };
   }
 
   // --- Scrobbling local + ListenBrainz optionnel ---
@@ -69,7 +247,7 @@
       additional_info: {
         music_service_name: 'Cørtex Player',
         submission_client: 'Cørtex',
-        submission_client_version: '0.2.0',
+        submission_client_version: '0.3.0',
         ...(isFinite(audio.duration) && audio.duration > 0 ? { duration: Math.round(audio.duration) } : {}),
         ...(track.type === 'url' && track.url ? { origin_url: track.url } : {})
       }
@@ -78,7 +256,7 @@
     try {
       const r = await fetch('https://api.listenbrainz.org/1/submit-listens', {
         method: 'POST',
-        headers: { 'Authorization': `Token ${token}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Token ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ listen_type: type, payload: [item] })
       });
       return r.ok;
@@ -92,7 +270,7 @@
       artist: track.artist || 'Local',
       title: track.title || 'Sans titre',
       album: track.album || 'Cørtex Player',
-      cover: '',
+      cover: (track.cover && track.cover.startsWith('http')) ? track.cover : '',
       dur: isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration) : (track.duration || 0),
       source: 'player'
     };
@@ -121,7 +299,7 @@
       sourceNode = audioCtx.createMediaElementSource(audio);
       sourceNode.connect(analyser);
       analyser.connect(audioCtx.destination);
-    } catch { corsFallback = true; }
+    } catch {}
   }
 
   function drawBars(cv, data, playing) {
@@ -129,14 +307,12 @@
     ctx.fillStyle = '#020d07';
     ctx.fillRect(0, 0, w, h);
     const bars = Math.min(48, Math.max(16, Math.floor(w / 10)));
-    const step = w / bars, gap = 2, bw = Math.max(2, step - gap);
-    const segH = 4, segGap = 2;
+    const step = w / bars, gap = 2, bw = Math.max(2, step - gap), segH = 4, segGap = 2;
     for (let i = 0; i < bars; i++) {
       const idx = Math.floor(Math.pow(i / bars, 1.35) * (data.length * 0.78));
       let v = data[idx] / 255;
       if (!playing && v < 0.02) v = 0.03;
-      const barH = Math.round(v * (h - 6));
-      const x = Math.round(i * step);
+      const barH = Math.round(v * (h - 6)), x = Math.round(i * step);
       for (let y = h - 2; y > h - 2 - barH; y -= (segH + segGap)) {
         const ratio = (h - y) / h;
         ctx.fillStyle = ratio > 0.78 ? '#b9ffd6' : ratio > 0.4 ? '#3df08a' : '#157a40';
@@ -151,12 +327,10 @@
       waterfallBuffer = document.createElement('canvas');
       waterfallBuffer.width = w; waterfallBuffer.height = h;
       const bctx = waterfallBuffer.getContext('2d');
-      bctx.fillStyle = '#020d07';
-      bctx.fillRect(0, 0, w, h);
+      bctx.fillStyle = '#020d07'; bctx.fillRect(0, 0, w, h);
     }
     const bctx = waterfallBuffer.getContext('2d');
     if (playing) {
-      // Décalage vers la gauche de 2 px pour effet spectrogramme défilant
       bctx.drawImage(waterfallBuffer, -2, 0);
       const bins = Math.min(h, Math.floor(data.length * 0.8));
       const slice = h / bins;
@@ -173,7 +347,6 @@
       }
     }
     ctx.drawImage(waterfallBuffer, 0, 0);
-    // Repères horizontaux CRT discrets
     ctx.fillStyle = 'rgba(61,240,138,0.12)';
     for (let g = 1; g < 4; g++) ctx.fillRect(0, Math.round(h * g / 4), w, 1);
   }
@@ -192,9 +365,7 @@
         if (vizMode === 'waterfall') drawWaterfall(canvasEl, data, playing);
         else drawBars(canvasEl, data, playing);
       }
-      if (miniCanvasEl && miniCanvasEl.isConnected) {
-        drawBars(miniCanvasEl, data, playing);
-      }
+      if (miniCanvasEl && miniCanvasEl.isConnected) drawBars(miniCanvasEl, data, playing);
     };
     rafId = requestAnimationFrame(loop);
   }
@@ -209,22 +380,18 @@
     currentIdx = ((idx % tracks.length) + tracks.length) % tracks.length;
     const tr = tracks[currentIdx];
     if (currentUrl) { URL.revokeObjectURL(currentUrl); currentUrl = null; }
-    playedSec = 0; lastTime = 0; scrobbledCurrent = false; scrobbleMsg = ''; corsFallback = false;
+    playedSec = 0; lastTime = 0; scrobbledCurrent = false; scrobbleMsg = '';
     if (tr.type === 'local' && tr.blob) {
       audio.removeAttribute('crossorigin');
       currentUrl = URL.createObjectURL(tr.blob);
       audio.src = currentUrl;
-    } else if (tr.url) {
+    } else if (tr.url || tr.remoteUrl) {
       audio.crossOrigin = 'anonymous';
-      audio.src = tr.url;
+      audio.src = tr.url || tr.remoteUrl;
     }
     ensureAudioGraph();
-    try {
-      await audio.play();
-      postLB('playing_now', tr);
-    } catch {
-      scrobbleMsg = '[ERREUR DE LECTURE]';
-    }
+    try { await audio.play(); postLB('playing_now', tr); }
+    catch { scrobbleMsg = '[ERREUR DE LECTURE]'; }
     startVizLoop();
     renderMini();
     updateUIState();
@@ -241,8 +408,7 @@
   audio.addEventListener('timeupdate', () => {
     const tr = tracks[currentIdx];
     if (!tr) return;
-    const now = audio.currentTime;
-    const delta = now - lastTime;
+    const now = audio.currentTime, delta = now - lastTime;
     if (delta > 0 && delta < 2) playedSec += delta;
     lastTime = now;
     const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
@@ -262,13 +428,14 @@
   }
 
   function updateUIState() {
-    const tr = tracks[currentIdx];
-    const playing = !audio.paused && !audio.ended;
+    const tr = tracks[currentIdx], playing = !audio.paused && !audio.ended;
     document.querySelectorAll('.pl-toggle').forEach(b => b.textContent = playing ? '❚❚' : '▶');
     const nowTitle = document.getElementById('pl-title'), nowArt = document.getElementById('pl-artist'), scr = document.getElementById('pl-scr');
+    const nowCov = document.getElementById('pl-cover');
     if (nowTitle) nowTitle.textContent = tr ? tr.title : 'Aucune piste sélectionnée';
     if (nowArt) nowArt.textContent = tr ? tr.artist : 'Importe un fichier audio ou une URL';
     if (scr) scr.textContent = scrobbleMsg || (tr && !scrobbledCurrent ? 'En attente de scrobble (50 % / 4 min)...' : '');
+    if (nowCov && tr) nowCov.innerHTML = coverBox(tr.cover, tr.title || tr.artist, 'md');
     document.querySelectorAll('.pl-item').forEach((el, i) => el.classList.toggle('active', i === currentIdx));
     renderMini();
   }
@@ -282,6 +449,7 @@
     dock.hidden = false;
     const playing = !audio.paused && !audio.ended;
     dock.innerHTML = `
+      ${coverBox(tr.cover, tr.title || tr.artist, 'xs')}
       <button class="mp-btn" id="mp-prev" title="Précédent">◀◀</button>
       <button class="mp-btn mp-play pl-toggle" id="mp-play" title="Lecture / Pause">${playing ? '❚❚' : '▶'}</button>
       <button class="mp-btn" id="mp-next" title="Suivant">▶▶</button>
@@ -296,16 +464,22 @@
 
   // --- Vue principale Lecteur ---
   async function renderPlayer(root) {
-    rootEl = root;
+    const colorCovers = localStorage.getItem('cortex.colorCovers') === '1';
+    document.body.classList.toggle('color-covers', colorCovers);
     await loadTracks();
-    const tr = tracks[currentIdx];
-    const playing = !audio.paused && !audio.ended;
+    const tr = tracks[currentIdx], playing = !audio.paused && !audio.ended;
     const savedToken = localStorage.getItem(LS_TOKEN) || '';
+    const sbUrl = localStorage.getItem(LS_SB_URL) || '', sbKey = localStorage.getItem(LS_SB_KEY) || '', sbBucket = localStorage.getItem(LS_SB_BUCKET) || 'cortex-audio';
     const localCount = getLocalListens().length;
 
     root.innerHTML = `
-      <h1>Lecteur Audio</h1>
-      <p class="sub">Lecture intégrée · Spectrogramme CRT · Synchronisé avec le tracker (${localCount} écoute${localCount > 1 ? 's' : ''} locale${localCount > 1 ? 's' : ''})</p>
+      <div class="pl-head-row">
+        <div>
+          <h1>Lecteur Audio</h1>
+          <p class="sub" style="margin-bottom:6px">Lecture intégrée · Spectrogramme CRT · ${localCount} écoute${localCount > 1 ? 's' : ''} locale${localCount > 1 ? 's' : ''}</p>
+        </div>
+        <label class="crt-check"><input type="checkbox" id="pl-cov-color" ${colorCovers ? 'checked' : ''}><span>Couleurs pochettes</span></label>
+      </div>
 
       <section class="card pl-deck">
         <h2>${vizMode === 'waterfall' ? 'Spectrogramme' : 'Spectre audio'}</h2>
@@ -316,10 +490,13 @@
             <button class="crt-btn ${vizMode === 'bars' ? 'on' : ''}" data-viz="bars">Spectre</button>
           </div>
         </div>
-        <div class="pl-now">
-          <b id="pl-title">${esc(tr ? tr.title : 'Aucune piste sélectionnée')}</b>
-          <span id="pl-artist" class="lbl">${esc(tr ? tr.artist : 'Importe un fichier audio ou une URL')}</span>
-          <span id="pl-scr" class="tag pl-scr">${esc(scrobbleMsg)}</span>
+        <div class="pl-now-wrap">
+          <div id="pl-cover">${coverBox(tr?.cover, tr?.title || 'C', 'md')}</div>
+          <div class="pl-now">
+            <b id="pl-title">${esc(tr ? tr.title : 'Aucune piste sélectionnée')}</b>
+            <span id="pl-artist" class="lbl">${esc(tr ? tr.artist : 'Importe un fichier audio ou une URL')}</span>
+            <span id="pl-scr" class="tag pl-scr">${esc(scrobbleMsg)}</span>
+          </div>
         </div>
         <div class="pl-seek-row">
           <span id="pl-ct">${fmtTime(audio.currentTime)}</span>
@@ -339,31 +516,49 @@
           <h2>Importer de la musique</h2>
           <div class="pl-import">
             <label class="crt-btn pl-file">+ Importer fichiers audio (MP3, FLAC, WAV, OGG)<input id="pl-file" type="file" accept="audio/*" multiple hidden></label>
-            <div class="lbl" style="font-size:16px">Stockés hors ligne sur cet appareil (IndexedDB).</div>
+            <div class="lbl" style="font-size:16px">Pochettes extraites des tags ID3/FLAC ou cherchées automatiquement.</div>
             <div class="pl-url-form">
               <input id="pl-url" placeholder="URL audio directe (https://...mp3)" class="crt-in">
               <div style="display:flex;gap:8px">
                 <input id="pl-u-artist" placeholder="Artiste" class="crt-in">
                 <input id="pl-u-title" placeholder="Titre" class="crt-in">
               </div>
+              <input id="pl-u-cover" placeholder="URL pochette (optionnel, sinon auto)" class="crt-in">
               <button class="crt-btn" id="pl-add-url">+ Ajouter URL</button>
             </div>
             <div class="pl-sync-row">
-              <button class="crt-btn" id="pl-export">Exporter playlist URL (.json)</button>
-              <label class="crt-btn">Importer playlist (.json)<input id="pl-imp-json" type="file" accept=".json,application/json" hidden></label>
+              <button class="crt-btn" id="pl-export">Exporter (.json)</button>
+              <label class="crt-btn">Importer (.json)<input id="pl-imp-json" type="file" accept=".json,application/json" hidden></label>
             </div>
           </div>
         </section>
 
         <section class="card">
-          <h2>Sync ListenBrainz (optionnel)</h2>
-          <div class="lbl" style="font-size:16px;margin-bottom:8px">Toutes les écoutes sont déjà enregistrées dans le tracker local. Ajoute ton token ListenBrainz (enregistré uniquement sur cet appareil, jamais envoyé sur GitHub) pour synchroniser PC &amp; mobile automatiquement.</div>
-          <div style="display:flex;gap:8px">
-            <input id="pl-token" type="password" value="${esc(savedToken)}" placeholder="User token ListenBrainz" class="crt-in" style="flex:1">
-            <button class="crt-btn" id="pl-save-tok">Sauver</button>
+          <h2>Bibliothèque partagée (PC ↔ Mobile)</h2>
+          <div class="lbl" style="font-size:16px;margin-bottom:8px">Branche un projet <b>Supabase</b> gratuit (1 Go de stockage audio) pour partager automatiquement pistes, MP3 et pochettes entre PC et téléphone. Clés stockées uniquement sur cet appareil.</div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <input id="sb-url" value="${esc(sbUrl)}" placeholder="https://xxxx.supabase.co" class="crt-in">
+            <input id="sb-key" type="password" value="${esc(sbKey)}" placeholder="Clé anon public Supabase" class="crt-in">
+            <div style="display:flex;gap:8px">
+              <input id="sb-bucket" value="${esc(sbBucket)}" placeholder="Bucket (ex: cortex-audio)" class="crt-in" style="flex:1">
+              <button class="crt-btn" id="sb-save">Sauver</button>
+              <button class="crt-btn" id="sb-sync">⇄ Sync</button>
+            </div>
           </div>
-          <div id="pl-tok-msg" class="lbl" style="font-size:16px;margin-top:6px">${savedToken ? '[TOKEN ACTIF]' : '[MODE LOCAL UNIQUEMENT]'}</div>
-          <div class="advice" style="margin-top:10px;font-size:17px">Les fichiers audio locaux restent sur l'appareil (GitHub Pages étant public et statique, pas de stockage MP3 partagé). Pour synchroniser les fichiers eux-mêmes, il faudra Supabase/Firebase Storage.</div>
+          <div id="sb-msg" class="lbl" style="font-size:16px;margin-top:6px">${esc(syncStatus || (sbUrl && sbKey ? '[SUPABASE PRÊT]' : '[NON CONFIGURÉ]'))}</div>
+          <details class="crt-details">
+            <summary>SQL à coller une fois dans Supabase</summary>
+            <pre>create table cortex_tracks (
+  id text primary key, title text, artist text,
+  album text, cover text, audio_url text, added_at bigint
+);
+alter table cortex_tracks disable row level security;
+-- Créer aussi un bucket Storage public nommé "cortex-audio"</pre>
+          </details>
+          <div style="display:flex;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--g4)">
+            <input id="pl-token" type="password" value="${esc(savedToken)}" placeholder="User token ListenBrainz (scrobble)" class="crt-in" style="flex:1">
+            <button class="crt-btn" id="pl-save-tok">OK</button>
+          </div>
         </section>
       </div>
 
@@ -372,9 +567,10 @@
         <div id="pl-list">
           ${tracks.length ? tracks.map((t, i) => `
             <div class="row pl-item ${i === currentIdx ? 'active' : ''}" data-i="${i}">
+              ${coverBox(t.cover, t.title || t.artist, 'sm')}
               <div class="pl-item-main" data-play="${i}">
                 <b>${esc(t.title)}</b>
-                <span class="lbl">${esc(t.artist)} · ${t.type === 'local' ? '[LOCAL]' : '[URL]'}</span>
+                <span class="lbl">${esc(t.artist)} · ${t.synced ? '[CLOUD]' : t.type === 'local' ? '[LOCAL]' : '[URL]'}</span>
               </div>
               <button class="crt-btn pl-del" data-del="${esc(t.id)}" title="Supprimer">×</button>
             </div>`).join('') : '<div class="lbl">Aucune piste importée pour le moment.</div>'}
@@ -384,10 +580,13 @@
     canvasEl = root.querySelector('#pl-viz');
     startVizLoop();
 
+    root.querySelector('#pl-cov-color').onchange = e => {
+      const on = e.target.checked;
+      localStorage.setItem('cortex.colorCovers', on ? '1' : '0');
+      document.body.classList.toggle('color-covers', on);
+    };
     root.querySelectorAll('[data-viz]').forEach(b => b.onclick = () => {
-      vizMode = b.dataset.viz;
-      localStorage.setItem(LS_VIZ, vizMode);
-      renderPlayer(root);
+      vizMode = b.dataset.viz; localStorage.setItem(LS_VIZ, vizMode); renderPlayer(root);
     });
     root.querySelector('#pl-play').onclick = togglePlay;
     root.querySelector('#pl-prev').onclick = () => playIndex(currentIdx - 1);
@@ -399,20 +598,23 @@
       const files = Array.from(e.target.files || []);
       for (const f of files) {
         const { artist, title } = parseName(f.name);
-        await dbPut({ id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'local', title, artist, album: 'Local', blob: f, addedAt: Date.now() });
+        let cover = await extractEmbeddedCover(f);
+        if (!cover) cover = await fetchOnlineCover(artist, title);
+        await dbPut({ id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'local', title, artist, album: 'Local', cover, blob: f, addedAt: Date.now(), synced: false });
       }
       renderPlayer(root);
     };
     root.querySelector('#pl-add-url').onclick = async () => {
-      const url = root.querySelector('#pl-url').value.trim();
-      if (!url) return;
+      const url = root.querySelector('#pl-url').value.trim(); if (!url) return;
       const artist = root.querySelector('#pl-u-artist').value.trim() || 'Stream';
       const title = root.querySelector('#pl-u-title').value.trim() || url.split('/').pop().split('?')[0] || 'Piste URL';
-      await dbPut({ id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'url', url, title, artist, album: 'URL', addedAt: Date.now() });
+      let cover = root.querySelector('#pl-u-cover').value.trim();
+      if (!cover) cover = await fetchOnlineCover(artist, title);
+      await dbPut({ id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'url', url, title, artist, album: 'URL', cover, addedAt: Date.now(), synced: false });
       renderPlayer(root);
     };
     root.querySelector('#pl-export').onclick = () => {
-      const urlTracks = tracks.filter(t => t.type === 'url').map(({ title, artist, url, album }) => ({ title, artist, url, album }));
+      const urlTracks = tracks.filter(t => t.type === 'url' || t.remoteUrl).map(t => ({ title: t.title, artist: t.artist, url: t.url || t.remoteUrl, cover: t.cover && t.cover.startsWith('http') ? t.cover : '', album: t.album }));
       const blob = new Blob([JSON.stringify(urlTracks, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cortex-playlist.json'; a.click();
     };
@@ -420,14 +622,36 @@
       const f = e.target.files[0]; if (!f) return;
       try {
         const list = JSON.parse(await f.text());
-        for (const t of list) if (t && t.url) await dbPut({ id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'url', url: t.url, title: t.title || 'Piste', artist: t.artist || 'Stream', album: t.album || 'URL', addedAt: Date.now() });
+        for (const t of list) if (t && t.url) await dbPut({ id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'url', url: t.url, title: t.title || 'Piste', artist: t.artist || 'Stream', cover: t.cover || '', album: t.album || 'URL', addedAt: Date.now(), synced: false });
         renderPlayer(root);
       } catch {}
+    };
+    root.querySelector('#sb-save').onclick = () => {
+      localStorage.setItem(LS_SB_URL, root.querySelector('#sb-url').value.trim());
+      localStorage.setItem(LS_SB_KEY, root.querySelector('#sb-key').value.trim());
+      localStorage.setItem(LS_SB_BUCKET, root.querySelector('#sb-bucket').value.trim() || 'cortex-audio');
+      syncStatus = '[CONFIGURATION SAUVEGARDÉE]';
+      root.querySelector('#sb-msg').textContent = syncStatus;
+    };
+    root.querySelector('#sb-sync').onclick = async () => {
+      localStorage.setItem(LS_SB_URL, root.querySelector('#sb-url').value.trim());
+      localStorage.setItem(LS_SB_KEY, root.querySelector('#sb-key').value.trim());
+      localStorage.setItem(LS_SB_BUCKET, root.querySelector('#sb-bucket').value.trim() || 'cortex-audio');
+      root.querySelector('#sb-msg').textContent = '[SYNCHRONISATION EN COURS...]';
+      try {
+        const res = await sbSyncAll();
+        syncStatus = `[OK : +${res.uploaded} envoyée(s), +${res.pulled} reçue(s), ${res.total} sur le cloud]`;
+        renderPlayer(root);
+      } catch (err) {
+        syncStatus = `[ERREUR : ${err.message}]`;
+        root.querySelector('#sb-msg').textContent = syncStatus;
+      }
     };
     root.querySelector('#pl-save-tok').onclick = () => {
       const v = root.querySelector('#pl-token').value.trim();
       localStorage.setItem(LS_TOKEN, v);
-      root.querySelector('#pl-tok-msg').textContent = v ? '[TOKEN ACTIF — SYNC LISTENBRAINZ ACTIVÉE]' : '[MODE LOCAL UNIQUEMENT]';
+      syncStatus = v ? '[TOKEN LISTENBRAINZ ACTIF]' : '[LISTENBRAINZ LOCAL]';
+      root.querySelector('#sb-msg').textContent = syncStatus;
     };
     root.querySelectorAll('[data-play]').forEach(el => el.onclick = () => playIndex(Number(el.dataset.play)));
     root.querySelectorAll('[data-del]').forEach(el => el.onclick = async e => {
