@@ -178,12 +178,15 @@
       const ext = (track.blob.name || '.mp3').match(/\.[^.]+$/)?.[0] || '.mp3';
       const path = `${encodeURIComponent(track.id)}${ext}`;
       if (r2) {
-        const up = await fetch(`${r2.url}/${path}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': track.blob.type || 'audio/mpeg', 'X-Cortex-Key': r2.key },
-          body: track.blob
-        });
-        if (!up.ok) throw new Error(`Upload R2 "${track.title}" refusé (${up.status})`);
+        const exists = await fetch(`${r2.url}/${path}`, { method: 'HEAD' }).catch(() => null);
+        if (!exists || !exists.ok) {
+          const up = await fetch(`${r2.url}/${path}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': track.blob.type || 'audio/mpeg', 'X-Cortex-Key': r2.key },
+            body: track.blob
+          });
+          if (!up.ok) throw new Error(`Upload R2 "${track.title}" refusé (${up.status})`);
+        }
         audioUrl = `${r2.url}/${path}`;
       } else {
         const up = await fetch(`${cfg.url}/storage/v1/object/${cfg.bucket}/${path}`, {
