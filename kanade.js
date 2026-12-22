@@ -145,10 +145,20 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     });
   }
 
+  const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-pro', 'gemini-2.5-pro'];
+  function getModel() {
+    let m = (localStorage.getItem(LS_MODEL) || '').trim();
+    if (!m || m === 'gemini-2.5-flash' || m === 'gemini-2.0-flash') {
+      m = 'gemini-3.5-flash-lite';
+      localStorage.setItem(LS_MODEL, m);
+    }
+    return m;
+  }
+
   // --- Analyse visuelle d'un sprite via Gemini Vision ---
   async function analyzeSpriteWithGemini(dataUrl, existingNames) {
     const key = (localStorage.getItem(LS_KEY) || '').trim();
-    const model = (localStorage.getItem(LS_MODEL) || 'gemini-2.5-flash').trim();
+    const model = getModel();
     if (!key) return null;
     const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
     if (!m) return null;
@@ -191,7 +201,7 @@ Règles :
   // --- Appel API Gemini ---
   async function askGemini(userText) {
     const key = (localStorage.getItem(LS_KEY) || '').trim();
-    const model = (localStorage.getItem(LS_MODEL) || 'gemini-2.5-flash').trim();
+    const model = getModel();
     if (!key) throw new Error('Renseigne d\'abord ta clé API Gemini.');
 
     const spriteRule = sprites.length
@@ -236,7 +246,7 @@ Règles :
 
   function drawKanade(root) {
     const key = localStorage.getItem(LS_KEY) || '';
-    const model = localStorage.getItem(LS_MODEL) || 'gemini-2.5-flash';
+    const model = getModel();
     const sp = currentSpriteObj();
 
     root.innerHTML = `
@@ -260,7 +270,7 @@ Règles :
           <div style="padding-top:10px;display:flex;gap:8px;flex-wrap:wrap">
             <input id="kn-key" type="password" value="${esc(key)}" placeholder="Clé API Gemini (aistudio.google.com/apikey)" class="crt-in" style="flex:2;min-width:220px">
             <select id="kn-model" class="crt-in" style="width:auto">
-              ${['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'].map(m => `<option value="${m}" ${model === m ? 'selected' : ''}>${m}</option>`).join('')}
+              ${MODELS.map(m => `<option value="${m}" ${model === m ? 'selected' : ''}>${m}</option>`).join('')}
             </select>
             <button class="crt-btn" id="kn-save">Sauver</button>
           </div>
