@@ -89,7 +89,7 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
   let history = readJSON(LS_HIST, []);    // [{ role: 'user'|'model', text, sprite, ts }]
   let activeSprite = sprites[0]?.name || '';
   let subTab = 'chat'; // 'chat' | 'sprites'
-  let busy = false, statusMsg = '', cloudLoaded = false, importProg = '';
+  let busy = false, statusMsg = '', cloudLoaded = false, importProg = '', editingSpId = '', stopAi = false;
 
   async function saveSprites() {
     localStorage.setItem(LS_SPRITES, JSON.stringify(sprites));
@@ -122,13 +122,13 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
     if (changed && root && root.isConnected) drawKanade(root);
   }
 
-  // Redimensionne proprement un sprite en conservant la transparence (PNG/WEBP)
+  // Redimensionne proprement un sprite en conservant la transparence (WebP léger pour supporter 35+ sprites)
   function compressSprite(file) {
     return new Promise((res, rej) => {
       const img = new Image(), url = URL.createObjectURL(file);
       img.onload = () => {
         URL.revokeObjectURL(url);
-        const max = 560;
+        const max = 380;
         let w = img.width, h = img.height;
         if (w > max || h > max) {
           const s = max / Math.max(w, h);
@@ -137,7 +137,7 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
         const cv = document.createElement('canvas');
         cv.width = w; cv.height = h;
         cv.getContext('2d').drawImage(img, 0, 0, w, h);
-        const out = cv.toDataURL('image/webp', 0.86);
+        const out = cv.toDataURL('image/webp', 0.78);
         res(out.startsWith('data:image/webp') ? out : cv.toDataURL('image/png'));
       };
       img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Image invalide')); };
@@ -270,30 +270,44 @@ Règles :
         ${subTab === 'sprites' ? `
           <div class="full-cols">
             <section class="card full-card">
-              <h2>Importer des sprites (lot complet)</h2>
+              <h2>1. Importer tes sprites (tout d'un coup)</h2>
               <div class="pl-import">
-                <label class="crt-btn pl-file">+ Importer toutes les images d'un coup (PNG / WEBP)<input id="kn-sp-file" type="file" accept="image/*" multiple hidden></label>
-                <label class="crt-check"><input type="checkbox" id="kn-auto-ai" ${key ? 'checked' : ''}><span>Analyse IA automatique (Gemini assigne nom + rôle)</span></label>
-                <input id="kn-sp-name" placeholder="Ou nom manuel (pour 1 image sans IA)" class="crt-in">
-                <div class="kn-chips">
-                  ${['neutre', 'sourire', 'calcul', 'froide', 'jalouse', 'inquiétante', 'surprise', 'satisfaite'].map(n => `<button type="button" class="crt-btn kn-chip" data-chip="${n}">${n}</button>`).join('')}
+                <div class="kn-drop" id="kn-drop">
+                  <label class="crt-btn pl-file" style="border:0">+ Sélectionner toutes les images (Ctrl+A / 35+ fichiers)<input id="kn-sp-file" type="file" accept="image/*" multiple hidden></label>
+                  <div class="lbl" style="font-size:15px">ou glisse-dépose toutes tes images ici d'un seul coup</div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="crt-btn" id="kn-analyze-all" style="flex:1" ${!sprites.length || !key ? 'disabled' : ''}>✦ 2. Analyse IA (Gemini) — assigner expressions</button>
+                  <button class="crt-btn crt-danger" id="kn-stop-ai" hidden>Stop</button>
                 </div>
                 ${importProg ? `<div class="advice" id="kn-prog">${esc(importProg)}</div>` : '<div id="kn-prog"></div>'}
-                ${sprites.length && key ? '<button class="crt-btn" id="kn-reanalyze">✦ Ré-analyser les sprites sans rôle avec Gemini</button>' : ''}
-                <div class="lbl" style="font-size:15px">Sélectionne tout ton dossier de sprites d'un seul coup : Gemini observe chaque expression et décide quand l'utiliser. Synchronisé PC ↔ Mobile.</div>
+                <div class="lbl" style="font-size:15px">1) Dépose tes ~35 images d'un coup. 2) Clique sur <b>Analyse IA</b> : Gemini lit chaque expression et remplit nom + rôle. 3) Clique sur <b>✎</b> sur n'importe quel sprite pour ajuster à la main.</div>
+                ${sprites.length ? '<button class="crt-btn crt-danger" id="kn-clear-sp" style="margin-top:auto">Tout vider les sprites</button>' : ''}
               </div>
             </section>
             <section class="card full-card">
               <h2>Sprites enregistrés (${sprites.length})</h2>
               <div class="kn-sp-grid full-scroll">
-                ${sprites.length ? sprites.map(s => `
+                ${sprites.length ? sprites.map(s => editingSpId === s.id ? `
+                  <div class="kn-sp-item on kn-sp-edit">
+                    <img src="${esc(s.dataUrl)}" alt="${esc(s.name)}">
+                    <input class="crt-in" id="ed-sp-name" value="${esc(s.name)}" placeholder="Nom expression" style="font-size:16px;padding:3px 6px">
+                    <input class="crt-in" id="ed-sp-usage" value="${esc(s.usage || '')}" placeholder="Quand l'utiliser..." style="font-size:15px;padding:3px 6px">
+                    <div style="display:flex;gap:4px">
+                      <button class="crt-btn" id="ed-sp-save" style="flex:1;padding:2px 6px;font-size:15px">OK</button>
+                      <button class="crt-btn" id="ed-sp-cancel" style="padding:2px 6px;font-size:15px">×</button>
+                    </div>
+                  </div>` : `
                   <div class="kn-sp-item ${s.name === activeSprite ? 'on' : ''}" data-pick-sp="${esc(s.name)}" title="${esc(s.usage || s.name)}">
                     <img src="${esc(s.dataUrl)}" alt="${esc(s.name)}">
                     <div class="kn-sp-foot">
                       <b>${esc(s.name)}</b>
-                      <button class="crt-btn crt-danger pl-del" data-del-sp="${esc(s.id)}" title="Supprimer">×</button>
+                      <div style="display:flex;gap:3px">
+                        <button class="crt-btn pl-del" data-edit-sp="${esc(s.id)}" title="Modifier">✎</button>
+                        <button class="crt-btn crt-danger pl-del" data-del-sp="${esc(s.id)}" title="Supprimer">×</button>
+                      </div>
                     </div>
-                    ${s.usage ? `<div class="lbl" style="font-size:13px;line-height:1.1">${esc(s.usage)}</div>` : ''}
+                    ${s.usage ? `<div class="lbl" style="font-size:13px;line-height:1.1">${esc(s.usage)}</div>` : '<div class="lbl" style="font-size:13px;color:var(--warn)">[non analysé]</div>'}
                   </div>`).join('') : '<div class="lbl">Aucun sprite ajouté pour le moment.</div>'}
               </div>
             </section>
@@ -344,63 +358,106 @@ Règles :
     };
 
     if (subTab === 'sprites') {
-      root.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => { root.querySelector('#kn-sp-name').value = b.dataset.chip; });
-      root.querySelector('#kn-sp-file').onchange = async e => {
-        const files = Array.from(e.target.files || []);
+      const importFiles = async fileList => {
+        const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name));
         if (!files.length) return;
-        const useAi = root.querySelector('#kn-auto-ai')?.checked && !!(localStorage.getItem(LS_KEY) || '').trim();
-        const manualName = root.querySelector('#kn-sp-name').value.trim();
         let added = 0;
         for (let i = 0; i < files.length; i++) {
           const f = files[i];
-          importProg = `Traitement ${i + 1}/${files.length}${useAi ? ' · analyse Gemini…' : '…'} (${f.name})`;
-          drawKanade(root);
+          importProg = `Import ${i + 1}/${files.length} : ${f.name}…`;
+          const pEl = root.querySelector('#kn-prog');
+          if (pEl) { pEl.className = 'advice'; pEl.textContent = importProg; }
           try {
             const dataUrl = await compressSprite(f);
-            let name = (files.length === 1 && manualName)
-              ? manualName
-              : (f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || `sprite_${sprites.length + 1}`);
-            let usage = '';
-            if (useAi) {
-              const info = await analyzeSpriteWithGemini(dataUrl, sprites.map(s => s.name));
-              if (info && info.name) {
-                let unique = info.name, n = 2;
-                while (sprites.some(s => s.name === unique)) unique = `${info.name}_${n++}`;
-                name = unique;
-                usage = info.usage || '';
-              }
-            }
-            sprites.push({ id: `sp-${Date.now()}-${i}`, name, usage, dataUrl });
-            activeSprite = name;
+            const base = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || `sprite_${sprites.length + 1}`;
+            let unique = base, n = 2;
+            while (sprites.some(x => x.name === unique)) unique = `${base}_${n++}`;
+            sprites.push({ id: `sp-${Date.now()}-${i}`, name: unique, usage: '', dataUrl });
+            if (!activeSprite) activeSprite = unique;
             added++;
           } catch (err) {
             statusMsg = `[ERREUR ${f.name} : ${err.message}]`;
           }
         }
-        importProg = `[OK : ${added}/${files.length} sprite(s) importé(s)${useAi ? ' et analysé(s) par Gemini' : ''}]`;
+        importProg = `[OK : ${added} image(s) importée(s) — clique sur "Analyse IA" pour assigner les expressions]`;
         drawKanade(root);
         await saveSprites();
       };
-      const reBtn = root.querySelector('#kn-reanalyze');
-      if (reBtn) reBtn.onclick = async () => {
+
+      root.querySelector('#kn-sp-file').onchange = e => importFiles(e.target.files);
+      const drop = root.querySelector('#kn-drop');
+      if (drop) {
+        drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+        drop.ondragleave = () => drop.classList.remove('over');
+        drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); importFiles(e.dataTransfer.files); };
+      }
+
+      const anBtn = root.querySelector('#kn-analyze-all');
+      const stopBtn = root.querySelector('#kn-stop-ai');
+      if (stopBtn) stopBtn.onclick = () => { stopAi = true; };
+      if (anBtn) anBtn.onclick = async () => {
         const todo = sprites.filter(s => !s.usage);
-        if (!todo.length) { importProg = '[TOUS LES SPRITES ONT DÉJÀ UN RÔLE]'; drawKanade(root); return; }
-        for (let i = 0; i < todo.length; i++) {
-          const sp = todo[i];
-          importProg = `Analyse Gemini ${i + 1}/${todo.length} (${sp.name})…`;
-          drawKanade(root);
+        const list = todo.length ? todo : sprites;
+        if (!list.length) return;
+        stopAi = false;
+        if (stopBtn) stopBtn.hidden = false;
+        let done = 0;
+        for (let i = 0; i < list.length; i++) {
+          if (stopAi) break;
+          const sp = list[i];
+          importProg = `Analyse Gemini ${i + 1}/${list.length} (${sp.name})…`;
+          const pEl = root.querySelector('#kn-prog');
+          if (pEl) { pEl.className = 'advice'; pEl.textContent = importProg; }
           const info = await analyzeSpriteWithGemini(sp.dataUrl, sprites.filter(x => x.id !== sp.id).map(x => x.name));
           if (info && info.name) {
             let unique = info.name, n = 2;
             while (sprites.some(x => x.id !== sp.id && x.name === unique)) unique = `${info.name}_${n++}`;
+            if (activeSprite === sp.name) activeSprite = unique;
             sp.name = unique;
             sp.usage = info.usage || '';
+            done++;
           }
+          // Sauvegarde régulière toutes les 5 images
+          if ((i + 1) % 5 === 0) await saveSprites();
         }
-        importProg = `[OK : ${todo.length} sprite(s) analysé(s)]`;
+        importProg = stopAi ? `[ARRÊTÉ : ${done} sprite(s) analysé(s)]` : `[OK : ${done}/${list.length} sprite(s) analysé(s) et intégrés]`;
+        await saveSprites();
+        drawKanade(root);
+      };
+
+      const clrBtn = root.querySelector('#kn-clear-sp');
+      if (clrBtn) clrBtn.onclick = async () => {
+        if (!confirm('Supprimer tous les sprites de Kanade ?')) return;
+        sprites = []; activeSprite = ''; editingSpId = ''; importProg = '[SPRITES VIDÉS]';
         drawKanade(root);
         await saveSprites();
       };
+
+      root.querySelectorAll('[data-edit-sp]').forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        editingSpId = b.dataset.editSp;
+        drawKanade(root);
+        root.querySelector('#ed-sp-name')?.focus();
+      });
+      const edSave = root.querySelector('#ed-sp-save');
+      if (edSave) edSave.onclick = async () => {
+        const sp = sprites.find(x => x.id === editingSpId);
+        if (sp) {
+          const newName = root.querySelector('#ed-sp-name').value.trim();
+          const newUsage = root.querySelector('#ed-sp-usage').value.trim();
+          if (newName) {
+            if (activeSprite === sp.name) activeSprite = newName;
+            sp.name = newName;
+          }
+          sp.usage = newUsage;
+        }
+        editingSpId = '';
+        drawKanade(root);
+        await saveSprites();
+      };
+      const edCancel = root.querySelector('#ed-sp-cancel');
+      if (edCancel) edCancel.onclick = () => { editingSpId = ''; drawKanade(root); };
+
       root.querySelectorAll('[data-pick-sp]').forEach(el => el.onclick = () => { activeSprite = el.dataset.pickSp; drawKanade(root); });
       root.querySelectorAll('[data-del-sp]').forEach(b => b.onclick = async e => {
         e.stopPropagation();

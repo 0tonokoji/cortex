@@ -345,3 +345,6 @@ main:has(.page-full),main:has(#planning){display:flex;flex-direction:column;over
   .kn-shell{grid-template-columns:1fr}
   .kn-stage{min-height:240px;max-height:300px}
 }
+.kn-drop{border:2px dashed var(--g2);padding:12px;text-align:center;background:var(--bg);display:flex;flex-direction:column;gap:6px}
+.kn-drop.over{border-color:var(--g);background:var(--g4);box-shadow:var(--glow)}
+.kn-sp-edit{cursor:default}
