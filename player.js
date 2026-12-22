@@ -172,7 +172,14 @@
         headers: sbHeaders(cfg, { 'Content-Type': track.blob.type || 'audio/mpeg', 'x-upsert': 'true' }),
         body: track.blob
       });
-      if (!up.ok) throw new Error(`Upload audio refusé (${up.status}).`);
+      if (!up.ok) {
+        let detail = '';
+        try { const j = await up.json(); detail = j.message || j.error || ''; } catch {}
+        if (track.blob.size > 50 * 1024 * 1024 || /exceeded|large|EntityTooLarge/i.test(detail)) {
+          throw new Error(`"${track.title}" trop lourd (${fmtBytes(track.blob.size)}, max 50 Mo sur Supabase gratuit)`);
+        }
+        throw new Error(`Upload "${track.title}" refusé (${up.status}${detail ? ' : ' + detail : ''})`);
+      }
       audioUrl = `${cfg.url}/storage/v1/object/public/${cfg.bucket}/${path}`;
     }
     const row = {
@@ -197,15 +204,20 @@
     const cfg = sbCfg();
     if (!cfg) throw new Error('Configure d\'abord URL + clé anon Supabase.');
     let uploaded = 0, pulled = 0;
+    const skipped = [];
     // 1. Pousser les pistes locales non synchronisées
     const localList = await dbAll();
     for (const t of localList) {
       if (!t.synced) {
-        const audioUrl = await sbUploadTrack(t);
-        t.synced = true;
-        t.remoteUrl = audioUrl;
-        await dbPut(t);
-        uploaded++;
+        try {
+          const audioUrl = await sbUploadTrack(t);
+          t.synced = true;
+          t.remoteUrl = audioUrl;
+          await dbPut(t);
+          uploaded++;
+        } catch (err) {
+          skipped.push(err.message);
+        }
       }
     }
     // 2. Récupérer les pistes présentes sur le cloud
@@ -234,7 +246,7 @@
         if (!cur.cover && row.cover) { cur.cover = row.cover; await dbPut(cur); }
       }
     }
-    return { uploaded, pulled, total: rows.length };
+    return { uploaded, pulled, total: rows.length, skipped };
   }
 
   async function sbListFiles(cfg) {
@@ -715,7 +727,7 @@ alter table cortex_tracks disable row level security;
       try {
         const res = await sbSyncAll();
         sbUsage = await sbGetUsage();
-        syncStatus = `[OK : +${res.uploaded} envoyée(s), +${res.pulled} reçue(s), ${res.total} sur le cloud]`;
+        syncStatus = `[OK : +${res.uploaded} envoyée(s), +${res.pulled} reçue(s), ${res.total} sur le cloud${res.skipped?.length ? ` · ${res.skipped.length} ignorée(s) : ${res.skipped.join(' ; ')}` : ''}]`;
         renderPlayer(root);
       } catch (err) {
         syncStatus = `[ERREUR : ${err.message}]`;
