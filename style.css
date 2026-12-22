@@ -1,20 +1,15 @@
 /* ===== Cørtex : DA terminal CRT vert, pixel clean ===== */
 :root{--bg:#020d07;--bg2:#04170c;--g:#3df08a;--g2:#25b865;--g3:#157a40;--g4:#0b3d21;--txt:#b9ffd6;--mut:#4fae7b;--line:#157a40;--lf:#3df08a;--warn:#e6f06a;
-  --glow:0 0 6px rgba(61,240,138,.55);--beige:#a99d84;--beige2:#8c8169}
+  --glow:0 0 6px rgba(61,240,138,.55)}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;margin:0;overflow:hidden}
 html{background:var(--bg)}
 body{background:var(--bg);color:var(--txt);font:22px/1.15 "VT323","Courier New",monospace;height:100dvh;width:100vw;display:flex;padding:0;letter-spacing:.3px}
 ::selection{background:var(--g);color:#000}
-/* --- Boîtier beige plein écran --- */
-.bezel{width:100%;height:100%;background:linear-gradient(var(--beige),var(--beige2));border:0;border-radius:0;padding:12px 12px 8px;display:flex;flex-direction:column;box-shadow:inset 0 0 0 3px #c4b99f}
-.screen{position:relative;background:var(--bg);border:4px solid #2b271c;border-radius:6px;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:inset 0 0 60px #000,inset 0 0 0 2px #0a2a17}
-.screen::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:20;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55));animation:flick 6s infinite}
-@keyframes flick{0%,100%{opacity:.95}50%{opacity:1}92%{opacity:.8}}
-.bezel-foot{display:flex;justify-content:space-between;align-items:center;padding:8px 6px 0;flex:none}
-.slot{width:110px;height:12px;background:#7a705a;border:2px solid #4b4435;border-radius:3px}
-.vents{display:flex;gap:5px;align-items:center}.vents i{width:2px;height:14px;background:#4b4435}
-.led{width:10px;height:4px;background:var(--g);box-shadow:var(--glow);margin-left:10px}
+/* --- Écran CRT plein écran (sans bordure beige) --- */
+.screen{position:relative;background:var(--bg);width:100%;height:100%;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:inset 0 0 60px #000}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:20;background:repeating-linear-gradient(0deg,rgba(0,0,0,.25) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 60%,rgba(0,0,0,.45));animation:flick 6s infinite}
+@keyframes flick{0%,100%{opacity:.95}50%{opacity:1}92%{opacity:.82}}
 /* --- Barre du haut --- */
 .topbar{display:flex;gap:26px;align-items:center;padding:3px 14px;background:linear-gradient(var(--g3),var(--g4));color:var(--g);border-bottom:2px solid var(--g2);text-shadow:var(--glow);flex:none;text-transform:uppercase}
 .topbar .sp{flex:1}
@@ -72,8 +67,14 @@ h2::before{content:"// "}
 .lf-nums b{font-size:38px;font-weight:400;color:var(--g);text-shadow:var(--glow);line-height:1}.lf-nums span{color:var(--mut);font-size:17px;text-transform:uppercase}
 .lf-cols{display:grid;gap:14px;grid-template-columns:1.2fr 1fr}
 .cv{position:relative;overflow:hidden;display:grid;place-items:center;color:var(--g3);flex:none;background:var(--g4)!important;border:2px solid var(--g3)}
-.cv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:grayscale(1) contrast(1.2) brightness(.9) sepia(1) hue-rotate(78deg) saturate(3);mix-blend-mode:normal;image-rendering:pixelated}
-.cv:hover img{filter:none}
+.cv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:grayscale(1) contrast(1.2) brightness(.9) sepia(1) hue-rotate(78deg) saturate(3);mix-blend-mode:normal;image-rendering:pixelated;transition:filter .15s}
+.cv:hover img,body.color-covers .cv img{filter:none;image-rendering:auto}
+/* --- Case à cocher terminal --- */
+.crt-check{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;color:var(--g);font-size:19px;text-transform:uppercase;margin-top:6px;letter-spacing:.6px}
+.crt-check input{appearance:none;-webkit-appearance:none;width:18px;height:18px;border:2px solid var(--g2);background:var(--bg);cursor:pointer;position:relative;flex:none;display:grid;place-items:center;box-shadow:inset 0 0 6px #0a3a1d}
+.crt-check input:hover{border-color:var(--g)}
+.crt-check input:checked{background:var(--g4);border-color:var(--g);box-shadow:var(--glow)}
+.crt-check input:checked::after{content:"×";color:var(--g);font:22px/1 "VT323","Courier New",monospace;text-shadow:var(--glow);position:relative;top:-1px}
 .cv.sm{width:46px;height:46px}.cv.round{border-radius:0}.cv.sq{width:100%;aspect-ratio:1;font-size:40px;margin-bottom:6px}
 .lf-row{display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px dashed var(--g4)}.lf-row:last-child{border:0}
 .lf-t{flex:1;min-width:0;display:flex;flex-direction:column}.lf-t b,.lf-t span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400}.lf-t b{color:var(--g)}.lf-t span{color:var(--mut);font-size:19px}
@@ -89,9 +90,7 @@ h2::before{content:"// "}
 /* --- Mobile : plein écran, navigation en bas --- */
 @media(max-width:800px){
   body{padding:0;display:flex;background:var(--bg);font-size:20px;height:100dvh;width:100vw}
-  .bezel{padding:0;border:0;border-radius:0;background:var(--bg);box-shadow:none;width:100%;height:100%}
-  .bezel-foot{display:none}
-  .screen{flex:1;height:100%;border:0;border-radius:0;box-shadow:none}
+  .screen{flex:1;height:100%;box-shadow:none}
   .topbar{gap:12px;font-size:18px}.topbar .m-hide{display:none}
   .body{flex-direction:column-reverse}
   nav{flex-direction:row;width:100%;border-right:0;border-top:2px solid var(--g2);padding:4px 4px calc(4px + env(safe-area-inset-bottom));justify-content:space-around;background:var(--bg2)}

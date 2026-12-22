@@ -64,6 +64,8 @@ function stats(ls) {
 
 async function renderMusic(root) {
   const user = localStorage.getItem('cortex.lbUser') || 'Otonokoji';
+  const colorCovers = localStorage.getItem('cortex.colorCovers') === '1';
+  document.body.classList.toggle('color-covers', colorCovers);
   root.innerHTML = `<div class="lf-load">Chargement de la musique…</div>`;
   let data, src = 'reel', note = '';
   try { data = await fetchAll(user); } catch (e) { note = e.message; }
@@ -74,7 +76,9 @@ async function renderMusic(root) {
   root.innerHTML = `
   <section class="lf-head">
     <div class="lf-avatar">${esc(user[0].toUpperCase())}</div>
-    <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'}</div></div>
+    <div class="lf-id"><h1>${esc(user)}</h1><div class="lbl">Profil musical · ListenBrainz ${src === 'demo' ? '<span class="badge demo">exemple</span>' : '<span class="badge reel">en direct</span>'}</div>
+      <label class="crt-check"><input type="checkbox" id="covColor" ${colorCovers ? 'checked' : ''}><span>Couleurs pochettes</span></label>
+    </div>
     <div class="lf-nums">
       <div><b>${s.total}</b><span>scrobbles</span></div><div><b>${s.nArtists}</b><span>artistes</span></div><div><b>${s.hours_listened}</b><span>d'écoute</span></div><div><b>${s.week}</b><span>cette semaine</span></div>
     </div>
@@ -99,5 +103,10 @@ async function renderMusic(root) {
     <section class="card"><h3>Heures d'écoute <small class="lbl">· pic à ${s.peak} h</small></h3><div class="bars">${s.hours.map((n, h) => `<div class="bar lf-b" style="font-size:9px"><div style="height:${n / mh * 90}%"></div>${h % 3 ? '' : h}</div>`).join('')}</div></section>
   </div>
   <section class="card" style="margin-top:14px"><h3>Conseil de Cørtex</h3><div class="advice" style="border-color:var(--lf)">${s.total ? `Ton pic d'écoute est autour de ${s.peak} h. Si la musique t'aide à te concentrer, cale tes sessions Gamedev sur ce créneau.` : 'Aucune donnée pour le moment.'}</div></section>`;
+  root.querySelector('#covColor').onchange = e => {
+    const on = e.target.checked;
+    localStorage.setItem('cortex.colorCovers', on ? '1' : '0');
+    document.body.classList.toggle('color-covers', on);
+  };
 }
 window.renderMusic = renderMusic;
