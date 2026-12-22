@@ -220,7 +220,7 @@
     return audioUrl;
   }
 
-  async function sbSyncAll() {
+  async function sbSyncAll(onProgress) {
     const cfg = sbCfg();
     if (!cfg) throw new Error('Configure d\'abord URL + clé anon Supabase.');
     let uploaded = 0, pulled = 0;
@@ -228,20 +228,23 @@
     // 1. Pousser les pistes locales non synchronisées (ou encore sur Supabase quand R2 est actif)
     const r2 = r2Cfg();
     const localList = await dbAll();
-    for (const t of localList) {
-      const needsR2Migration = r2 && t.remoteUrl && t.remoteUrl.includes('supabase.co') && t.type === 'local' && t.blob;
-      if (!t.synced || needsR2Migration) {
-        try {
-          const audioUrl = await sbUploadTrack(t);
-          t.synced = true;
-          t.remoteUrl = audioUrl;
-          await dbPut(t);
-          uploaded++;
-        } catch (err) {
-          skipped.push(err.message);
-        }
+    const toUpload = localList.filter(t => !t.synced || (r2 && t.remoteUrl && t.remoteUrl.includes('supabase.co') && t.type === 'local' && t.blob));
+    const totalUp = toUpload.length;
+    for (let i = 0; i < totalUp; i++) {
+      const t = toUpload[i];
+      if (onProgress) onProgress({ done: i, total: totalUp, label: `Envoi (${i + 1}/${totalUp}) : ${t.title}` });
+      try {
+        const audioUrl = await sbUploadTrack(t);
+        t.synced = true;
+        t.remoteUrl = audioUrl;
+        await dbPut(t);
+        uploaded++;
+      } catch (err) {
+        skipped.push(err.message);
       }
+      if (onProgress) onProgress({ done: i + 1, total: totalUp, label: `Envoi (${i + 1}/${totalUp}) : ${t.title}` });
     }
+    if (onProgress) onProgress({ done: totalUp, total: Math.max(totalUp, 1), label: 'Récupération de la liste cloud...' });
     // 2. Récupérer les pistes présentes sur le cloud
     const r = await fetch(`${cfg.url}/rest/v1/cortex_tracks?select=*&order=added_at.desc`, {
       headers: sbHeaders(cfg)
@@ -652,6 +655,7 @@
             </div>
           </div>
           <div id="sb-msg" class="lbl" style="font-size:16px;margin-top:6px">${esc(syncStatus || (sbUrl && sbKey ? '[SUPABASE PRÊT]' : '[NON CONFIGURÉ]'))}</div>
+          <div id="sb-prog" class="sb-usage" hidden></div>
           <div id="sb-usage" class="sb-usage"></div>
           <details class="crt-details">
             <summary>SQL à coller une fois dans Supabase</summary>
@@ -765,15 +769,23 @@ alter table cortex_tracks disable row level security;
     };
     root.querySelector('#sb-sync').onclick = async () => {
       saveCloudInputs();
-      root.querySelector('#sb-msg').textContent = '[SYNCHRONISATION EN COURS...]';
+      const msgEl = root.querySelector('#sb-msg'), progEl = root.querySelector('#sb-prog');
+      msgEl.textContent = '[SYNCHRONISATION EN COURS...]';
+      progEl.hidden = false;
+      progEl.innerHTML = `<div class="sb-usage-head"><span>Préparation...</span><span>0 %</span></div><div class="sb-usage-bar"><i style="width:0%"></i></div>`;
       try {
-        const res = await sbSyncAll();
+        const res = await sbSyncAll(({ done, total, label }) => {
+          const pct = total ? Math.round((done / total) * 100) : 100;
+          msgEl.textContent = `[${label}]`;
+          progEl.innerHTML = `<div class="sb-usage-head"><span>${done} / ${total} piste${total > 1 ? 's' : ''}</span><span>${pct} %</span></div><div class="sb-usage-bar"><i style="width:${pct}%"></i></div>`;
+        });
         sbUsage = await sbGetUsage();
         syncStatus = `[OK : +${res.uploaded} envoyée(s), +${res.pulled} reçue(s), ${res.total} sur le cloud${res.skipped?.length ? ` · ${res.skipped.length} ignorée(s) : ${res.skipped.join(' ; ')}` : ''}]`;
         renderPlayer(root);
       } catch (err) {
+        progEl.hidden = true;
         syncStatus = `[ERREUR : ${err.message}]`;
-        root.querySelector('#sb-msg').textContent = syncStatus;
+        msgEl.textContent = syncStatus;
       }
     };
     root.querySelector('#pl-save-tok').onclick = () => {
