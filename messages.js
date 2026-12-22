@@ -3,8 +3,60 @@
 // Sur mobile : accès direct via beeper:// (l'API locale tourne sur le PC).
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken', LS_CLOSED = 'cortex.closedChats';
+  const LS_URL = 'cortex.beeperUrl', LS_TOK = 'cortex.beeperToken', LS_CLOSED = 'cortex.closedChats', LS_SOUND = 'cortex.notifSound';
   const DEFAULT_URL = 'http://localhost:23373';
+  const SOUNDS = {
+    DC: 'sounds/discord.mp3',
+    IG: 'sounds/instagram.mp3',
+    WA: 'sounds/whatsapp.mp3'
+  };
+  let soundOn = localStorage.getItem(LS_SOUND) !== '0';
+  let knownChats = null, notifTimer = null, notifAudio = null;
+
+  function playNotifSound(code) {
+    if (!soundOn || !SOUNDS[code]) return;
+    try {
+      if (notifAudio) { notifAudio.pause(); notifAudio.currentTime = 0; }
+      notifAudio = new Audio(SOUNDS[code]);
+      notifAudio.volume = 0.9;
+      notifAudio.play().catch(() => {});
+    } catch {}
+  }
+
+  function detectNewNotifs(list) {
+    const next = new Map();
+    let triggeredCode = null;
+    for (const c of list) {
+      const id = chatId(c), unread = Number(c.unreadCount || 0), stamp = chatStamp(c);
+      next.set(id, { unread, stamp });
+      if (knownChats) {
+        const prev = knownChats.get(id);
+        const isNew = prev
+          ? (unread > prev.unread || (unread > 0 && stamp && stamp !== prev.stamp))
+          : (unread > 0);
+        if (isNew && !triggeredCode) {
+          const code = netInfo(c).code;
+          if (SOUNDS[code]) triggeredCode = code;
+        }
+      }
+    }
+    knownChats = next;
+    if (triggeredCode) playNotifSound(triggeredCode);
+  }
+
+  function ensureBgNotifWatcher() {
+    if (notifTimer) return;
+    notifTimer = setInterval(async () => {
+      if (!cfg().token) return;
+      try {
+        const res = await bpFetch('/v1/chats');
+        const list = normChats(res);
+        detectNewNotifs(list);
+        checkReopenClosed(list);
+        chats = list;
+      } catch {}
+    }, 5000);
+  }
 
   let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null, replyTo = null;
   let closedChats = {};
@@ -199,7 +251,9 @@
     try {
       const res = await bpFetch('/v1/chats');
       chats = normChats(res);
+      detectNewNotifs(chats);
       checkReopenClosed(chats);
+      ensureBgNotifWatcher();
       statusMsg = '';
       if (activeChatId && closedChats[activeChatId] !== undefined) activeChatId = '';
       if (!activeChatId) {
@@ -352,6 +406,7 @@
         <div class="chat-actions">
           ${active ? '<button class="crt-btn" id="bp-mark-read" title="Marquer cette conversation comme lue">✓ Lu</button>' : ''}
           ${active ? '<button class="crt-btn crt-danger" id="bp-close-chat" title="Fermer la conversation (réapparaîtra si nouveau message)">✕ Fermer</button>' : ''}
+          <button class="crt-btn ${soundOn ? 'on' : ''}" id="bp-sound" title="Activer / couper les sons de notification">${soundOn ? '🔊 Sons' : '🔇 Muet'}</button>
           ${token ? '<button class="crt-btn" id="bp-refresh">↻ Rafraîchir</button>' : ''}
           <a class="crt-btn" href="beeper://">↗ App Beeper</a>
         </div>
@@ -408,6 +463,12 @@
     };
     const ref = root.querySelector('#bp-refresh');
     if (ref) ref.onclick = () => loadChats(root);
+    const snd = root.querySelector('#bp-sound');
+    if (snd) snd.onclick = () => {
+      soundOn = !soundOn;
+      localStorage.setItem(LS_SOUND, soundOn ? '1' : '0');
+      drawChat(root);
+    };
     const mr = root.querySelector('#bp-mark-read');
     if (mr) mr.onclick = async () => {
       if (!activeChatId) return;
@@ -479,6 +540,16 @@
       loadChats(root);
       startPolling(root);
     }
+  }
+
+  // Surveillance des notifications en arrière-plan dès l'ouverture de Cørtex (même hors de l'onglet Chat)
+  if (cfg().token) {
+    bpFetch('/v1/chats').then(res => {
+      const list = normChats(res);
+      detectNewNotifs(list); // Snapshot initial (ne sonne pas au démarrage)
+      chats = list;
+      ensureBgNotifWatcher();
+    }).catch(() => ensureBgNotifWatcher());
   }
 
   window.renderChat = renderChat;
