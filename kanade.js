@@ -3,7 +3,7 @@
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const LS_KEY = 'cortex.geminiKey', LS_MODEL = 'cortex.geminiModel';
-  const LS_SPRITES = 'cortex.kanadeSprites', LS_HIST = 'cortex.kanadeHistory';
+  const LS_SPRITES = 'cortex.kanadeSprites', LS_HIST = 'cortex.kanadeHistory', LS_DEF_SP = 'cortex.kanadeDefaultSprite';
   const LS_SB_URL = 'cortex.sbUrl', LS_SB_KEY = 'cortex.sbKey';
   const LS_R2_URL = 'cortex.r2Url', LS_R2_KEY = 'cortex.r2Key';
   const DEFAULT_R2_URL = 'https://cortex-audio.cortex-0tonokoji.workers.dev';
@@ -128,9 +128,27 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
 
   // --- État en mémoire ---
   const readJSON = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? def; } catch { return def; } };
+  function pickDefaultSprite(list = sprites) {
+    if (!list.length) return '';
+    const saved = (localStorage.getItem(LS_DEF_SP) || '').trim();
+    if (saved && list.some(s => s.name === saved)) return saved;
+    const rx = [
+      /^(neutre|normal|calme|default)$/i,
+      /(neutre|normal|calme|sourire_doux|doux|poli)/i,
+      /(sourire|smile|content|repos)/i
+    ];
+    for (const r of rx) {
+      const m = list.find(s => r.test(s.name || '') || r.test(s.usage || ''));
+      if (m) return m.name;
+    }
+    // Évite les sprites paniqués/extrêmes si possible
+    const nonExtreme = list.find(s => !/(paniqu|choc|coler|furie|peur|terreur|pleur|cri|horreur|effr)/i.test(`${s.name} ${s.usage || ''}`));
+    return (nonExtreme || list[0]).name;
+  }
+
   let sprites = readJSON(LS_SPRITES, []); // [{ id, name, usage, url?, dataUrl? }]
   let history = readJSON(LS_HIST, []);    // [{ role: 'user'|'model', text, sprite, ts }]
-  let activeSprite = sprites[0]?.name || '';
+  let activeSprite = pickDefaultSprite(sprites);
   let subTab = 'chat'; // 'chat' | 'sprites'
   let busy = false, statusMsg = '', cloudLoaded = false, importProg = '', editingSpId = '', stopAi = false, typingTimer = null;
   const spriteSrc = s => s?.url || s?.dataUrl || '';
@@ -180,7 +198,7 @@ Règle essentielle : Tu n'es pas une assistante générique qui se contente d'ê
         }
       } catch {}
     }
-    if (!activeSprite && sprites.length) activeSprite = sprites[0].name;
+    activeSprite = pickDefaultSprite(sprites);
     if (changed && root && root.isConnected) drawKanade(root);
   }
 
@@ -296,8 +314,9 @@ Règles :
     const model = getModel();
     if (!key) throw new Error('Renseigne d\'abord ta clé API Gemini.');
 
+    const defName = pickDefaultSprite(sprites);
     const spriteRule = sprites.length
-      ? `\n\nSprites disponibles pour t'exprimer :\n${sprites.map(s => `- "${s.name}"${s.usage ? ` : ${s.usage}` : ''}`).join('\n')}\nCommence OBLIGATOIREMENT chaque réponse par la balise exacte [SPRITE:nom_exact] sur la première ligne (en choisissant le sprite le plus adapté au ton et au contexte de ta réponse), puis écris ta réponse normalement.`
+      ? `\n\nSprites disponibles pour t'exprimer :\n${sprites.map(s => `- "${s.name}"${s.usage ? ` : ${s.usage}` : ''}`).join('\n')}\nCommence OBLIGATOIREMENT chaque réponse par la balise exacte [SPRITE:nom_exact] sur la première ligne, puis écris ta réponse normalement.\nRègle de choix de sprite : utilise ton sprite normal/calme ("${defName}") ou un sourire doux la plupart du temps (ta façade polie et maîtrisée). Réserve les sprites extrêmes (panique, choc, colère, frayeur, pleurs, etc.) uniquement aux moments où le contexte le justifie vraiment.`
       : '';
     const cortexHint = `\n\nContexte Cørtex : nous sommes le ${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. L'utilisateur travaille sur son jeu Middle-Perfect (Construct 3) et utilise Cørtex comme second cerveau.`;
 
@@ -320,7 +339,7 @@ Règles :
     const raw = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
     if (!raw) throw new Error('Réponse vide de Gemini.');
 
-    let chosen = activeSprite || (sprites[0]?.name || '');
+    let chosen = pickDefaultSprite(sprites);
     let cleanText = raw.trim();
     const m = cleanText.match(/^\[SPRITE\s*:\s*([^\]]+)\]\s*/i);
     if (m) {
@@ -405,6 +424,7 @@ Règles :
                     <div class="kn-sp-foot">
                       <b>${esc(s.name)}</b>
                       <div style="display:flex;gap:3px">
+                        <button class="crt-btn pl-del ${s.name === pickDefaultSprite(sprites) ? 'on' : ''}" data-def-sp="${esc(s.name)}" title="Définir comme sprite normal par défaut">★</button>
                         <button class="crt-btn pl-del" data-edit-sp="${esc(s.id)}" title="Modifier">✎</button>
                         <button class="crt-btn crt-danger pl-del" data-del-sp="${esc(s.id)}" title="Supprimer">×</button>
                       </div>
@@ -546,6 +566,13 @@ Règles :
         await saveSprites();
       };
 
+      root.querySelectorAll('[data-def-sp]').forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        localStorage.setItem(LS_DEF_SP, b.dataset.defSp);
+        activeSprite = b.dataset.defSp;
+        importProg = `[SPRITE NORMAL PAR DÉFAUT : ${b.dataset.defSp}]`;
+        drawKanade(root);
+      });
       root.querySelectorAll('[data-edit-sp]').forEach(b => b.onclick = e => {
         e.stopPropagation();
         editingSpId = b.dataset.editSp;
@@ -652,6 +679,7 @@ Règles :
   }
 
   function renderKanade(root) {
+    if (!busy) activeSprite = pickDefaultSprite(sprites);
     drawKanade(root);
     if (!cloudLoaded) { cloudLoaded = true; syncFromCloud(root); }
   }
