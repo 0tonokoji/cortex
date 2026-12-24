@@ -348,3 +348,8 @@ main:has(.page-full),main:has(#planning){display:flex;flex-direction:column;over
 .kn-drop{border:2px dashed var(--g2);padding:12px;text-align:center;background:var(--bg);display:flex;flex-direction:column;gap:6px}
 .kn-drop.over{border-color:var(--g);background:var(--g4);box-shadow:var(--glow)}
 .kn-sp-edit{cursor:default}
+.bp-attach{padding:5px 10px;font-size:20px;flex:none}
+.bp-file-bar{border-color:var(--g);background:#042010}
+.bp-file-info{display:flex;align-items:center;gap:10px;min-width:0}
+.bp-file-thumb{width:40px;height:40px;object-fit:cover;border:1px solid var(--g);flex:none}
+.bp-drop-over{outline:2px dashed var(--g);background:rgba(61,240,138,.08)}

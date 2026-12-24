@@ -58,7 +58,7 @@
     }, 5000);
   }
 
-  let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null, replyTo = null;
+  let chats = [], activeChatId = '', messages = [], lastFeedSig = '', searchQ = '', statusMsg = '', pollTimer = null, replyTo = null, pendingFile = null, pendingThumb = '';
   let closedChats = {};
   try { closedChats = JSON.parse(localStorage.getItem(LS_CLOSED) || '{}') || {}; } catch { closedChats = {}; }
   const saveClosed = () => localStorage.setItem(LS_CLOSED, JSON.stringify(closedChats));
@@ -292,6 +292,66 @@
     }).join('') : '<div class="lbl" style="font-size:16px">Sélectionne une discussion à gauche.</div>';
   }
 
+  const attTypeFromFile = f => {
+    const m = (f?.type || '').toLowerCase(), n = (f?.name || '').toLowerCase();
+    if (m === 'image/gif' || n.endsWith('.gif')) return 'gif';
+    if (m.startsWith('image/') || /\.(png|jpe?g|webp|bmp|avif)$/.test(n)) return 'image';
+    if (m.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/.test(n)) return 'video';
+    if (m.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/.test(n)) return 'audio';
+    return 'file';
+  };
+  const fmtSize = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)} Mo` : `${Math.max(1, Math.round(b / 1024))} Ko`;
+
+  async function bpUploadAsset(file) {
+    const { url, token } = cfg();
+    if (!token) throw new Error('Token Beeper non renseigné.');
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'fichier');
+    if (file.name) fd.append('fileName', file.name);
+    if (file.type) fd.append('mimeType', file.type);
+    const r = await fetch(`${url}/v1/assets/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd
+    });
+    if (!r.ok) {
+      let detail = '';
+      try { const j = await r.json(); detail = j.message || j.error || ''; } catch {}
+      throw new Error(`Upload Beeper refusé (${r.status}${detail ? ' : ' + detail : ''})`);
+    }
+    return r.json();
+  }
+
+  function clearPendingFile() {
+    if (pendingThumb) { URL.revokeObjectURL(pendingThumb); pendingThumb = ''; }
+    pendingFile = null;
+  }
+
+  function setPendingFile(root, file) {
+    if (!file) return;
+    clearPendingFile();
+    pendingFile = file;
+    if ((file.type || '').startsWith('image/')) pendingThumb = URL.createObjectURL(file);
+    updateFileBanner(root);
+    const inp = root.querySelector('#bp-input');
+    if (inp) inp.focus();
+  }
+
+  function updateFileBanner(root) {
+    const box = root.querySelector('#bp-file-bar');
+    if (!box) return;
+    if (!pendingFile) { box.hidden = true; box.innerHTML = ''; return; }
+    const kind = attTypeFromFile(pendingFile).toUpperCase();
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="bp-file-info">
+        ${pendingThumb ? `<img class="bp-file-thumb" src="${esc(pendingThumb)}" alt="">` : `<span class="bp-net">${kind}</span>`}
+        <div class="bp-reply-info"><b>📎 ${esc(pendingFile.name || 'Fichier')}</b><span>[${kind}] · ${fmtSize(pendingFile.size)}</span></div>
+      </div>
+      <button type="button" class="bp-act" id="bp-file-cancel" title="Retirer le fichier">×</button>`;
+    box.querySelector('#bp-file-cancel').onclick = () => { clearPendingFile(); updateFileBanner(root); };
+  }
+
   function updateReplyBanner(root) {
     const box = root.querySelector('#bp-reply-bar');
     if (!box) return;
@@ -447,9 +507,11 @@
           <h2 class="bp-th-head">${active ? (() => { const net = netInfo(active); return `${net.svg} <span style="color:${net.color}">[${net.name}]</span> ${esc(chatName(active))}`; })() : 'Conversation'}</h2>
           <div class="bp-feed" id="bp-feed">${feedHtml(active)}</div>
           <div id="bp-reply-bar" class="bp-reply-bar" hidden></div>
+          <div id="bp-file-bar" class="bp-reply-bar bp-file-bar" hidden></div>
           <form class="bp-send" id="bp-form">
-            <input id="bp-input" class="crt-in" placeholder="Écrire un message..." autocomplete="off" ${active ? '' : 'disabled'}>
-            <button type="submit" class="crt-btn" ${active ? '' : 'disabled'}>Envoyer ▶</button>
+            <label class="crt-btn bp-attach ${active ? '' : 'soon'}" title="Joindre un fichier (image, vidéo, audio, doc...)">📎<input id="bp-file-in" type="file" hidden ${active ? '' : 'disabled'}></label>
+            <input id="bp-input" class="crt-in" placeholder="Écrire un message ou coller une image (Ctrl+V)..." autocomplete="off" ${active ? '' : 'disabled'}>
+            <button type="submit" class="crt-btn" id="bp-send-btn" ${active ? '' : 'disabled'}>Envoyer ▶</button>
           </form>
         </section>
       </div>`;
@@ -502,32 +564,69 @@
     root.querySelectorAll('[data-cid]').forEach(b => b.onclick = () => {
       activeChatId = b.dataset.cid;
       if (closedChats[activeChatId] !== undefined) { delete closedChats[activeChatId]; saveClosed(); }
-      messages = []; lastFeedSig = ''; replyTo = null;
+      messages = []; lastFeedSig = ''; replyTo = null; clearPendingFile();
       drawChat(root);
       loadMessages(root, false);
     });
     bindFeedButtons(root);
     updateReplyBanner(root);
+    updateFileBanner(root);
+
+    // Joindre un fichier : bouton 📎, glisser-déposer sur le fil, ou Ctrl+V image
+    const fileIn = root.querySelector('#bp-file-in');
+    if (fileIn) fileIn.onchange = e => { if (e.target.files[0]) setPendingFile(root, e.target.files[0]); fileIn.value = ''; };
+    const feedEl = root.querySelector('#bp-feed');
+    if (feedEl && active) {
+      feedEl.ondragover = e => { e.preventDefault(); feedEl.classList.add('bp-drop-over'); };
+      feedEl.ondragleave = () => feedEl.classList.remove('bp-drop-over');
+      feedEl.ondrop = e => {
+        e.preventDefault(); feedEl.classList.remove('bp-drop-over');
+        if (e.dataTransfer.files[0]) setPendingFile(root, e.dataTransfer.files[0]);
+      };
+    }
+    const inpEl = root.querySelector('#bp-input');
+    if (inpEl) inpEl.onpaste = e => {
+      const item = Array.from(e.clipboardData?.items || []).find(it => it.kind === 'file');
+      if (item) { const f = item.getAsFile(); if (f) setPendingFile(root, f); }
+    };
+
     root.querySelector('#bp-form').onsubmit = async e => {
       e.preventDefault();
       const inp = root.querySelector('#bp-input');
+      const sendBtn = root.querySelector('#bp-send-btn');
       const text = inp.value.trim();
-      if (!text || !activeChatId) return;
+      const fileToSend = pendingFile;
+      if ((!text && !fileToSend) || !activeChatId) return;
       inp.value = '';
-      const payload = { text };
+      const payload = {};
+      if (text) payload.text = text;
       if (replyTo && replyTo.id) payload.replyToMessageID = replyTo.id;
       replyTo = null;
       updateReplyBanner(root);
       try {
+        if (fileToSend) {
+          if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = 'Envoi…'; }
+          const up = await bpUploadAsset(fileToSend);
+          payload.attachment = {
+            uploadID: up.uploadID,
+            type: attTypeFromFile(fileToSend),
+            fileName: up.fileName || fileToSend.name,
+            mimeType: up.mimeType || fileToSend.type || 'application/octet-stream'
+          };
+          clearPendingFile();
+          updateFileBanner(root);
+        }
         await bpFetch(`/v1/chats/${encodeURIComponent(activeChatId)}/messages`, {
           method: 'POST',
           body: JSON.stringify(payload)
         });
+        if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = 'Envoyer ▶'; }
         await loadMessages(root, true);
         const f = root.querySelector('#bp-feed');
         if (f) f.scrollTop = f.scrollHeight;
         inp.focus();
       } catch (err) {
+        if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = 'Envoyer ▶'; }
         statusMsg = `[ENVOI ÉCHOUÉ : ${err.message}]`;
         drawChat(root);
       }
