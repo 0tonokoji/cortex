@@ -387,3 +387,27 @@ main:has(.page-full),main:has(#planning){display:flex;flex-direction:column;over
   .rp-hist{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px dashed var(--g4);padding:0 0 6px}
   .rp-day{flex:none}
 }
+
+/* ===== Section Tableau (style Milanote CRT) ===== */
+#board{display:flex;flex-direction:column;flex:1;min-height:0;height:100%}
+.bd-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;padding:6px 8px;background:var(--bg2);border:2px solid var(--g2)}
+.bd-bar-l,.bd-bar-r{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bd-vp{position:relative;flex:1;min-height:0;overflow:hidden;border:2px solid var(--g2);background:var(--bg);background-image:radial-gradient(rgba(61,240,138,.2) 1px,transparent 1px);background-size:22px 22px;cursor:grab;touch-action:none}
+.bd-vp:active{cursor:grabbing}
+.bd-stage{position:absolute;top:0;left:0;width:4000px;height:4000px;transform-origin:0 0}
+.bd-svg{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.bd-edge-del{fill:var(--bg);stroke:#ff8a80;stroke-width:2;pointer-events:auto;cursor:pointer;opacity:.35;transition:.15s}
+.bd-edge:hover .bd-edge-del{opacity:1;fill:#3a1413}
+.bd-node{position:absolute;background:var(--bg2);border:2px solid var(--g2);box-shadow:0 4px 16px #000a;display:flex;flex-direction:column;user-select:none}
+.bd-node.sel{box-shadow:var(--glow),0 4px 18px #000}
+.bd-node.from{outline:2px dashed #4de1ff;box-shadow:0 0 12px rgba(77,225,255,.55)}
+.bd-nhead{display:flex;align-items:center;gap:4px;padding:3px 6px;background:repeating-linear-gradient(0deg,var(--g3) 0 2px,var(--g4) 2px 4px);border-bottom:2px solid var(--g2);cursor:move}
+.bd-drag{color:var(--g);font-size:16px;flex:none}
+.bd-ntitle{flex:1;min-width:0;background:transparent;border:0;color:var(--g);font:inherit;font-size:18px;text-transform:uppercase;outline:none}
+.bd-nbtn{background:var(--bg);border:1px solid var(--g3);color:var(--g);font:15px/1 "VT323",monospace;padding:1px 5px;cursor:pointer;flex:none}
+.bd-nbtn:hover{border-color:var(--g);background:var(--g4)}
+.bd-ndel:hover{border-color:#ff8a80;color:#ff8a80}
+.bd-nbody{padding:8px;display:flex;flex-direction:column;gap:6px}
+.bd-ntext{width:100%;background:var(--bg);color:var(--txt);border:1px dashed var(--g4);padding:5px 6px;font:18px/1.2 "VT323",monospace;resize:vertical;outline:none}
+.bd-ntext:focus{border-color:var(--g)}
+.bd-nimg{width:100%;max-height:220px;object-fit:contain;background:var(--bg);border:1px solid var(--g4);display:block}

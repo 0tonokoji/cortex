@@ -36,6 +36,7 @@ const views = {
   planning: () => '<div id="planning"></div>',
   chat: () => '<div id="chat"></div>',
   kanade: () => '<div id="kanade"></div>',
+  board: () => '<div id="board"></div>',
   home: () => `
     <div class="page-full">
       <div><h1>Bonjour</h1><p class="sub">Ton second cerveau · mis à jour le ${fmtDate(D.generatedAt)}</p></div>
@@ -128,6 +129,7 @@ function show(v) {
   if (v === 'planning') renderPlanning(document.getElementById('planning'));
   if (v === 'chat') renderChat(document.getElementById('chat'));
   if (v === 'kanade') renderKanade(document.getElementById('kanade'));
+  if (v === 'board') renderBoard(document.getElementById('board'));
   app.scrollTop = 0;
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.view));
