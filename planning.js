@@ -104,7 +104,8 @@
   function drawPlanning(root) {
     const events = cachedEvents;
     const renewals = getRenewalsForMonth(viewY, viewM);
-    const allMonth = [...events, ...renewals];
+    const arrivals = window.getChronosArrivals ? window.getChronosArrivals() : [];
+    const allMonth = [...events, ...renewals, ...arrivals];
 
     // Construction de la grille mensuelle (semaine commence Lundi)
     const first = new Date(viewY, viewM, 1);
@@ -133,7 +134,7 @@
 
     const end14 = new Date(todayObj.getFullYear(), todayObj.getMonth(), todayObj.getDate() + 14);
     const endISO = fmtISO(end14.getFullYear(), end14.getMonth(), end14.getDate());
-    const upcoming = [...events, ...renewals]
+    const upcoming = [...events, ...renewals, ...arrivals]
       .filter(e => e.date >= todayISO && e.date <= endISO && !e.done)
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
       .slice(0, 8);

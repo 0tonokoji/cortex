@@ -147,14 +147,17 @@
     root.innerHTML = `<div class="lf-load">Chargement de la compta…</div>`;
     const { data, synced } = await loadCompta();
     const subTotal = data.subscriptions.reduce((a, s) => a + monthlyCost(s), 0);
+    const ch = window.getChronosSummary ? window.getChronosSummary() : { capitalInvested: 0, estNetProfit: 0, realizedProfit: 0, roi: 0, count: 0 };
     const monthEntries = data.entries.filter(e => e.month === currentMonth);
-    const income = monthEntries.filter(e => e.type === 'income').reduce((a, e) => a + Number(e.amount || 0), 0);
+    const income = monthEntries.filter(e => e.type === 'income').reduce((a, e) => a + Number(e.amount || 0), 0) + ch.realizedProfit;
     const extraExp = monthEntries.filter(e => e.type === 'expense').reduce((a, e) => a + Number(e.amount || 0), 0);
     const totalExp = subTotal + extraExp;
     const net = income - totalExp;
+    const projectedNet = net + ch.estNetProfit;
     const goalAmt = Number(data.goal.amount || 100);
     const neededIncome = totalExp + goalAmt;
     const pct = Math.max(0, Math.min(100, (net / goalAmt) * 100));
+    const projPct = Math.max(0, Math.min(100, (projectedNet / goalAmt) * 100));
     const startDays = daysUntilStart(data.goal.startMonth);
     const startLabel = startDays > 0 ? `Début dans J-${startDays} (${data.goal.startMonth})` : `Actif depuis ${data.goal.startMonth}`;
 
@@ -175,15 +178,16 @@
 
       <div class="grid">
         <div class="card"><div class="lbl">Abonnements / mois</div><div class="big">${fmtEur(subTotal)}</div><div class="lbl">${data.subscriptions.length} actif${data.subscriptions.length > 1 ? 's' : ''}</div></div>
-        <div class="card"><div class="lbl">Revenus (${currentMonth})</div><div class="big">${fmtEur(income)}</div><div class="lbl">Objectif CA : ${fmtEur(neededIncome)}</div></div>
-        <div class="card"><div class="lbl">Bénéfice net</div><div class="big" style="color:${net >= 0 ? 'var(--g)' : '#ff8a80'}">${net >= 0 ? '+' : ''}${fmtEur(net)}</div><div class="lbl">Dépenses totales : ${fmtEur(totalExp)}</div></div>
+        <div class="card link" data-go-chr="1"><div class="lbl">Chrónos · Capital investi</div><div class="big">${fmtEur(ch.capitalInvested)}</div><div class="lbl">${ch.count} objet${ch.count > 1 ? 's' : ''} · ROI ${ch.roi} %</div></div>
+        <div class="card link" data-go-chr="1"><div class="lbl">Chrónos · Profit net estimé</div><div class="big" style="color:#4de1ff">+${fmtEur(ch.estNetProfit)}</div><div class="lbl">Réalisé : +${fmtEur(ch.realizedProfit)}</div></div>
+        <div class="card"><div class="lbl">Bénéfice net (${currentMonth})</div><div class="big" style="color:${net >= 0 ? 'var(--g)' : '#ff8a80'}">${net >= 0 ? '+' : ''}${fmtEur(net)}</div><div class="lbl">Avec estimé Chrónos : ${projectedNet >= 0 ? '+' : ''}${fmtEur(projectedNet)}</div></div>
       </div>
 
       <section class="card" style="margin-bottom:14px">
         <h2>Objectif : +${fmtEur(goalAmt)} / mois de bénéfice</h2>
-        <div class="sb-usage-head"><span>${esc(startLabel)}</span><span>${fmtEur(net)} / ${fmtEur(goalAmt)} (${pct.toFixed(0)} %)</span></div>
-        <div class="sb-usage-bar" style="height:16px;margin-bottom:10px"><i style="width:${Math.max(pct, net > 0 ? 1 : 0)}%"></i></div>
-        <div class="lbl" style="font-size:17px">Pour faire <b>${fmtEur(goalAmt)}</b> de bénéfice net avec tes abonnements actuels, il faut générer au moins <b>${fmtEur(neededIncome)}</b> de revenus sur le mois.</div>
+        <div class="sb-usage-head"><span>${esc(startLabel)}</span><span>Réel : ${fmtEur(net)} (${pct.toFixed(0)} %) · Projeté Chrónos : ${fmtEur(projectedNet)} (${projPct.toFixed(0)} %)</span></div>
+        <div class="sb-usage-bar" style="height:16px;margin-bottom:10px;position:relative"><i style="width:${Math.max(projPct, projectedNet > 0 ? 1 : 0)}%;opacity:.35;position:absolute;inset:1px auto 1px 1px"></i><i style="width:${Math.max(pct, net > 0 ? 1 : 0)}%;position:relative"></i></div>
+        <div class="lbl" style="font-size:17px">Pour faire <b>${fmtEur(goalAmt)}</b> de bénéfice net avec tes abonnements, il faut <b>${fmtEur(neededIncome)}</b> de revenus. Tes objets Chrónos en stock représentent déjà <b>+${fmtEur(ch.estNetProfit)}</b> de profit net potentiel !</div>
       </section>
 
       <div class="full-cols">
@@ -252,6 +256,7 @@
       </div>`;
 
     root.querySelector('#cp-month').onchange = e => { currentMonth = e.target.value || currentMonth; renderCompta(root); };
+    root.querySelectorAll('[data-go-chr]').forEach(el => el.onclick = () => document.querySelector('nav button[data-view="chronos"]')?.click());
 
     root.querySelectorAll('[data-edit-sub]').forEach(b => b.onclick = () => {
       const s = data.subscriptions.find(x => x.id === b.dataset.editSub);
