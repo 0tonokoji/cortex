@@ -178,20 +178,21 @@
         <button class="bd-nbtn bd-ndel" data-ndel="${esc(n.id)}" title="Supprimer">×</button>
       </div>`;
     let body = '';
+    const taStyle = n.taH ? `style="height:${n.taH}px"` : '';
     if (n.type === 'image') {
-      body = `<div class="bd-nbody"><img class="bd-nimg" src="${esc(n.src || '')}" alt="${esc(n.title || '')}" draggable="false"><textarea class="bd-ntext" rows="2" placeholder="Légende..." data-nx="${esc(n.id)}">${esc(n.text || '')}</textarea></div>`;
+      body = `<div class="bd-nbody"><img class="bd-nimg" src="${esc(n.src || '')}" alt="${esc(n.title || '')}" draggable="false"><textarea class="bd-ntext" rows="2" ${taStyle} placeholder="Légende..." data-nx="${esc(n.id)}">${esc(n.text || '')}</textarea></div>`;
     } else if (n.type === 'link') {
-      body = `<div class="bd-nbody"><a class="bp-link bp-link-btn" href="${esc(n.url || '#')}" target="_blank" rel="noopener" style="width:100%;justify-content:center">↗ Ouvrir le lien</a><textarea class="bd-ntext" rows="2" placeholder="Note..." data-nx="${esc(n.id)}">${esc(n.text || '')}</textarea></div>`;
+      body = `<div class="bd-nbody"><a class="bp-link bp-link-btn" href="${esc(n.url || '#')}" target="_blank" rel="noopener" style="width:100%;justify-content:center">↗ Ouvrir le lien</a><textarea class="bd-ntext" rows="2" ${taStyle} placeholder="Note..." data-nx="${esc(n.id)}">${esc(n.text || '')}</textarea></div>`;
     } else if (n.type === 'todo') {
       const items = Array.isArray(n.items) ? n.items : [];
       body = `<div class="bd-nbody">
-        ${items.map((it, idx) => `<label class="crt-check" style="margin:2px 0;font-size:17px"><input type="checkbox" data-ntodo="${esc(n.id)}:${idx}" ${it.done ? 'checked' : ''}><span class="${it.done ? 'ev-done' : ''}">${esc(it.text)}</span></label>`).join('')}
+        ${items.map((it, idx) => `<div class="bd-todo-row"><label class="crt-check" style="margin:2px 0;font-size:17px;flex:1;min-width:0"><input type="checkbox" data-ntodo="${esc(n.id)}:${idx}" ${it.done ? 'checked' : ''}><span class="${it.done ? 'ev-done' : ''}" style="word-break:break-word">${esc(it.text)}</span></label><button class="bd-nbtn bd-ndel" data-ntododel="${esc(n.id)}:${idx}" title="Supprimer cette tâche">×</button></div>`).join('')}
         <div style="display:flex;gap:4px;margin-top:6px"><input class="crt-in bd-todo-in" placeholder="+ Tâche..." data-ntodoin="${esc(n.id)}" style="font-size:16px;padding:2px 6px"><button class="crt-btn ch-sm" data-ntodoadd="${esc(n.id)}">+</button></div>
       </div>`;
     } else {
-      body = `<div class="bd-nbody"><textarea class="bd-ntext" rows="3" placeholder="Écrire une note..." data-nx="${esc(n.id)}">${esc(n.text || '')}</textarea></div>`;
+      body = `<div class="bd-nbody"><textarea class="bd-ntext" rows="3" ${taStyle} placeholder="Écrire une note..." data-nx="${esc(n.id)}">${esc(n.text || '')}</textarea></div>`;
     }
-    return `<div class="bd-node ${isSel ? 'sel' : ''} ${isFrom ? 'from' : ''}" data-nid="${esc(n.id)}" style="left:${n.x}px;top:${n.y}px;width:${n.w || 220}px;border-color:${col}">${head}${body}</div>`;
+    return `<div class="bd-node ${isSel ? 'sel' : ''} ${isFrom ? 'from' : ''}" data-nid="${esc(n.id)}" style="left:${n.x}px;top:${n.y}px;width:${n.w || 220}px;border-color:${col}">${head}${body}<div class="bd-resizer" data-nres="${esc(n.id)}" title="Redimensionner">◢</div></div>`;
   }
 
   function drawBoard(root) {
@@ -353,9 +354,46 @@
       const n = b.nodes.find(x => x.id === inp.dataset.nt);
       if (n) { n.title = inp.value; scheduleSave(); }
     });
-    root.querySelectorAll('[data-nx]').forEach(ta => ta.oninput = () => {
-      const n = b.nodes.find(x => x.id === ta.dataset.nx);
-      if (n) { n.text = ta.value; scheduleSave(); }
+    root.querySelectorAll('[data-nx]').forEach(ta => {
+      ta.oninput = () => {
+        const n = b.nodes.find(x => x.id === ta.dataset.nx);
+        if (n) { n.text = ta.value; scheduleSave(); }
+      };
+      // Persiste la hauteur quand l'utilisateur étire le textarea
+      const saveH = () => {
+        const n = b.nodes.find(x => x.id === ta.dataset.nx);
+        if (n && ta.offsetHeight > 30 && ta.offsetHeight !== n.taH) {
+          n.taH = ta.offsetHeight;
+          scheduleSave();
+          renderEdgesSvg(b, root);
+        }
+      };
+      ta.onpointerup = saveH;
+      ta.onblur = saveH;
+    });
+    // Poignée de redimensionnement largeur + hauteur en bas à droite de chaque carte
+    root.querySelectorAll('[data-nres]').forEach(handle => {
+      handle.onpointerdown = e => {
+        e.stopPropagation();
+        const id = handle.dataset.nres;
+        const n = b.nodes.find(x => x.id === id);
+        const el = root.querySelector(`[data-nid="${CSS.escape(id)}"]`);
+        if (!n || !el) return;
+        const ta = el.querySelector('.bd-ntext');
+        const z0 = b.zoom || 1;
+        const st = { sx: e.clientX, sy: e.clientY, w: el.offsetWidth, h: ta ? ta.offsetHeight : 0 };
+        handle.setPointerCapture(e.pointerId);
+        handle.onpointermove = ev => {
+          n.w = Math.max(160, Math.round(st.w + (ev.clientX - st.sx) / z0));
+          el.style.width = `${n.w}px`;
+          if (ta) {
+            n.taH = Math.max(48, Math.round(st.h + (ev.clientY - st.sy) / z0));
+            ta.style.height = `${n.taH}px`;
+          }
+          renderEdgesSvg(b, root);
+        };
+        handle.onpointerup = () => { handle.onpointermove = null; handle.onpointerup = null; scheduleSave(); };
+      };
     });
     root.querySelectorAll('[data-nlink]').forEach(btn => btn.onclick = e => {
       e.stopPropagation();
@@ -381,14 +419,23 @@
       const n = b.nodes.find(x => x.id === id);
       if (n?.items?.[idx]) { n.items[idx].done = cb.checked; scheduleSave(); drawBoard(root); }
     });
-    root.querySelectorAll('[data-ntodoadd]').forEach(btn => btn.onclick = () => {
-      const id = btn.dataset.ntodoadd;
+    root.querySelectorAll('[data-ntododel]').forEach(btn => btn.onclick = e => {
+      e.stopPropagation();
+      const [id, idx] = btn.dataset.ntododel.split(':');
+      const n = b.nodes.find(x => x.id === id);
+      if (n?.items) { n.items.splice(Number(idx), 1); scheduleSave(); drawBoard(root); }
+    });
+    const addTodoItem = id => {
       const inp = root.querySelector(`[data-ntodoin="${CSS.escape(id)}"]`);
       const n = b.nodes.find(x => x.id === id);
       if (n && inp && inp.value.trim()) {
         (n.items = n.items || []).push({ text: inp.value.trim(), done: false });
         scheduleSave(); drawBoard(root);
       }
+    };
+    root.querySelectorAll('[data-ntodoadd]').forEach(btn => btn.onclick = () => addTodoItem(btn.dataset.ntodoadd));
+    root.querySelectorAll('[data-ntodoin]').forEach(inp => inp.onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); addTodoItem(inp.dataset.ntodoin); }
     });
   }
 
