@@ -50,21 +50,20 @@ const views = {
       </div>
       <div class="full-cols">
         <section class="card full-card">
-          <h2>Conseils de Cørtex</h2>
-          <div class="full-scroll">${MP.conseils.map(c => `<div class="advice">${c}</div>`).join('')}</div>
+          <h2>Rapports quotidiens · Chrónos</h2>
+          <div id="home-reports" class="full-scroll"></div>
         </section>
         <section class="card full-card">
-          <h2>Système &amp; Modules</h2>
+          <h2>Conseils &amp; Système</h2>
           <div class="full-scroll">
+            ${MP.conseils.map(c => `<div class="advice">${c}</div>`).join('')}
             <div class="row"><span>Middle - Perfect (Construct 3)</span><span class="badge reel">connecté</span></div>
             <div class="row"><span>Thanatos (Construct 3)</span><span class="badge reel">connecté</span></div>
-            <div class="row"><span>Chrónos (Business / Gemini)</span><span class="badge reel">prêt</span></div>
+            <div class="row"><span>Chrónos (KRONOS eBay)</span><span class="badge reel">connecté</span></div>
             <div class="row"><span>Musique (ListenBrainz)</span><span class="badge reel">en direct</span></div>
-            <div class="row"><span>Stockage Audio (Cloudflare R2)</span><span class="badge reel">10 Go</span></div>
+            <div class="row"><span>Stockage (Cloudflare R2)</span><span class="badge reel">10 Go</span></div>
             <div class="row"><span>Sync Cloud (Supabase)</span><span class="badge reel">actif</span></div>
             <div class="row"><span>Messagerie (Beeper API)</span><span class="badge reel">prêt</span></div>
-            <div class="row soon"><span>Entraînement</span><span class="badge">bientôt</span></div>
-            <div class="row soon"><span>Gadgets</span><span class="badge">bientôt</span></div>
           </div>
         </section>
       </div>
@@ -121,6 +120,7 @@ function show(v) {
   app.innerHTML = views[v]();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === ((v === 'mp' || v === 'thanatos') ? 'gamedev' : v)));
   app.querySelectorAll('[data-go]').forEach(e => e.onclick = () => show(e.dataset.go));
+  if (v === 'home' && window.mountHomeReports) mountHomeReports(document.getElementById('home-reports'));
   if (v === 'music') renderMusic(document.getElementById('music'));
   if (v === 'player') renderPlayer(document.getElementById('player'));
   if (v === 'compta') renderCompta(document.getElementById('compta'));
